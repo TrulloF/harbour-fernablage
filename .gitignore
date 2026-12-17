@@ -1,0 +1,16 @@
+# Build artifacts
+Makefile
+*.o
+moc_*.cpp
+qrc_*.cpp
+/harbour-fernablage
+RPMS/
+documentation.list
+.sfdk/
+
+# Qt Creator
+*.pro.user
+*.pro.user.*
+
+# Claude Code
+.claude/

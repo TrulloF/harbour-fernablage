@@ -1,0 +1,257 @@
+import QtQuick 2.0
+import Sailfish.Silica 1.0
+import harbour.fernablage 1.0
+
+Page {
+    id: page
+
+    function askUnmount(name) {
+        Rclone.unmount(name, false)
+    }
+
+    Connections {
+        target: Rclone
+        onUnmountBlocked: pageStack.push(Qt.resolvedUrl("UnmountPage.qml"),
+                                         { name: name, pending: pending, failed: failed })
+    }
+
+    SilicaListView {
+        id: list
+        anchors.fill: parent
+        model: Rclone.remotes
+
+        PullDownMenu {
+            MenuItem {
+                text: "Einstellungen"
+                onClicked: pageStack.push(Qt.resolvedUrl("SettingsPage.qml"))
+            }
+            MenuItem {
+                text: "Neue Verbindung"
+                enabled: Rclone.daemonRunning && Rclone.configState === "encrypted"
+                onClicked: pageStack.push(Qt.resolvedUrl("EditRemoteDialog.qml"))
+            }
+            MenuItem {
+                text: "Aktualisieren"
+                visible: Rclone.daemonRunning
+                onClicked: Rclone.refresh()
+            }
+        }
+
+        header: Column {
+            width: list.width
+            spacing: Theme.paddingMedium
+
+            PageHeader { title: "Fernablage" }
+
+            // ---- rclone missing
+            Label {
+                visible: !Rclone.installed
+                x: Theme.horizontalPageMargin
+                width: parent.width - 2*x
+                wrapMode: Text.WordWrap
+                color: Theme.highlightColor
+                text: "Fernablage bindet Netz- und Cloudspeicher (SFTP, SMB, WebDAV/Nextcloud, FTP, OneDrive, "
+                      + "Google Drive, Dropbox) als Ordner ein, die jede App benutzen kann – auch der Dateimanager. "
+                      + "Dafür braucht sie rclone (rclone.org, etwa 25 MB Download)."
+            }
+            Button {
+                visible: !Rclone.installed && !Installer.running
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: "rclone herunterladen"
+                onClicked: Installer.install()
+            }
+            ProgressBar {
+                visible: Installer.running
+                width: parent.width
+                minimumValue: 0
+                maximumValue: 1
+                value: Installer.progress
+                label: Installer.status
+            }
+            Label {
+                visible: !Rclone.installed && !Installer.running && Installer.status !== ""
+                x: Theme.horizontalPageMargin
+                width: parent.width - 2*x
+                wrapMode: Text.WordWrap
+                color: Theme.errorColor
+                text: Installer.status
+            }
+
+            // ---- service state
+            Row {
+                visible: Rclone.installed && !Rclone.daemonRunning
+                x: Theme.horizontalPageMargin
+                spacing: Theme.paddingMedium
+                BusyIndicator {
+                    size: BusySize.Small
+                    running: Rclone.starting
+                    visible: running
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                Label {
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: Theme.highlightColor
+                    text: Rclone.starting ? "Starte rclone-Dienst …" : "rclone-Dienst läuft nicht"
+                }
+            }
+            Button {
+                visible: Rclone.installed && !Rclone.daemonRunning && !Rclone.starting
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: "Dienst starten"
+                onClicked: Rclone.startDaemon()
+            }
+
+            // ---- credentials
+            Label {
+                visible: Rclone.configState === "pending"
+                x: Theme.horizontalPageMargin
+                width: parent.width - 2*x
+                wrapMode: Text.WordWrap
+                font.pixelSize: Theme.fontSizeSmall
+                color: Theme.highlightColor
+                text: "Die Zugangsdaten werden verschlüsselt, sobald keine Verbindung mehr eingebunden ist."
+            }
+            Label {
+                visible: Rclone.configState === "locked"
+                x: Theme.horizontalPageMargin
+                width: parent.width - 2*x
+                wrapMode: Text.WordWrap
+                font.pixelSize: Theme.fontSizeSmall
+                color: Theme.errorColor
+                text: "Die gespeicherten Zugangsdaten lassen sich nicht entschlüsseln. Wenn das so bleibt "
+                      + "(z. B. nach Zurücksetzen von Sailfish Secrets), alle Verbindungen neu anlegen. "
+                      + "Die alte Datei wird dabei nicht gelöscht, nur beiseitegelegt."
+            }
+            Button {
+                visible: Rclone.configState === "locked"
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: "Neu anfangen"
+                onClicked: Remorse.popupAction(page, "Verbindungen werden zurückgesetzt",
+                                               function() { Rclone.resetCredentials() })
+            }
+
+            // ---- last error
+            BackgroundItem {
+                visible: Rclone.lastError !== ""
+                width: parent.width
+                height: errLabel.height + 2*Theme.paddingSmall
+                onClicked: Rclone.clearError()
+                Label {
+                    id: errLabel
+                    x: Theme.horizontalPageMargin
+                    width: parent.width - 2*x
+                    anchors.verticalCenter: parent.verticalCenter
+                    wrapMode: Text.WordWrap
+                    font.pixelSize: Theme.fontSizeSmall
+                    color: Theme.errorColor
+                    text: Rclone.lastError + "  (antippen zum Schließen)"
+                }
+            }
+        }
+
+        delegate: ListItem {
+            id: item
+            property var r: modelData
+            contentHeight: Math.max(Theme.itemSizeLarge, col.height + 2*Theme.paddingMedium)
+
+            menu: Component {
+                ContextMenu {
+                    MenuItem {
+                        text: item.r.mounted ? "Trennen" : "Einbinden"
+                        enabled: !item.r.busy
+                        onClicked: item.r.mounted ? page.askUnmount(item.r.name) : Rclone.mount(item.r.name)
+                    }
+                    MenuItem {
+                        visible: item.r.mounted
+                        text: "Ordner öffnen"
+                        onClicked: Qt.openUrlExternally("file://" + item.r.mountPoint)
+                    }
+                    MenuItem {
+                        text: "Bearbeiten"
+                        onClicked: pageStack.push(Qt.resolvedUrl("EditRemoteDialog.qml"), { remote: item.r })
+                    }
+                    MenuItem {
+                        text: "Löschen"
+                        enabled: !item.r.mounted && item.r.cachePending === 0
+                        onClicked: {
+                            var n = item.r.name
+                            item.remorseAction("Lösche " + n, function() { Rclone.deleteRemote(n) })
+                        }
+                    }
+                }
+            }
+
+            onClicked: pageStack.push(Qt.resolvedUrl("RemotePage.qml"), { name: r.name })
+
+            Column {
+                id: col
+                anchors {
+                    left: parent.left; leftMargin: Theme.horizontalPageMargin
+                    right: sw.left; rightMargin: Theme.paddingMedium
+                    verticalCenter: parent.verticalCenter
+                }
+                Label {
+                    width: parent.width
+                    truncationMode: TruncationMode.Fade
+                    color: item.highlighted ? Theme.highlightColor : Theme.primaryColor
+                    text: item.r.name
+                }
+                Label {
+                    width: parent.width
+                    truncationMode: TruncationMode.Fade
+                    font.pixelSize: Theme.fontSizeExtraSmall
+                    color: Theme.secondaryColor
+                    text: item.r.typeLabel + (item.r.server ? " · " + item.r.server : "")
+                }
+                Label {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    font.pixelSize: Theme.fontSizeExtraSmall
+                    color: item.r.cachePending > 0 ? Theme.errorColor
+                         : item.r.mounted ? Theme.highlightColor : Theme.secondaryColor
+                    text: app.statusText(item.r)
+                }
+                Label {
+                    visible: item.r.erroredFiles > 0
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    font.pixelSize: Theme.fontSizeExtraSmall
+                    color: Theme.errorColor
+                    text: item.r.erroredFiles + " Uploads fehlgeschlagen – rclone versucht es weiter"
+                }
+                Label {
+                    visible: item.r.error !== ""
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    font.pixelSize: Theme.fontSizeExtraSmall
+                    color: Theme.errorColor
+                    text: item.r.error
+                }
+            }
+
+            Switch {
+                id: sw
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                automaticCheck: false
+                checked: item.r.mounted
+                busy: item.r.busy || item.r.waitingUnmount
+                enabled: Rclone.daemonRunning
+                onClicked: {
+                    if (item.r.busy) return
+                    if (item.r.waitingUnmount) Rclone.cancelUnmountWhenDone(item.r.name)
+                    else if (item.r.mounted) page.askUnmount(item.r.name)
+                    else Rclone.mount(item.r.name)
+                }
+            }
+        }
+
+        ViewPlaceholder {
+            enabled: list.count === 0 && Rclone.daemonRunning
+            text: "Keine Verbindungen"
+            hintText: "Von oben ziehen, um eine Verbindung anzulegen"
+        }
+
+        VerticalScrollDecorator { }
+    }
+}

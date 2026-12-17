@@ -1,0 +1,329 @@
+import QtQuick 2.0
+import Sailfish.Silica 1.0
+import harbour.fernablage 1.0
+
+Dialog {
+    id: dialog
+
+    // set when editing; null for a new connection
+    property var remote: null
+    readonly property bool isNew: !remote
+
+    readonly property var types: ["sftp", "smb", "webdav", "ftp", "onedrive", "drive", "dropbox"]
+    readonly property var typeNames: ["SFTP (SSH)", "SMB (Windows, Samba, NAS)", "WebDAV / Nextcloud",
+                                      "FTP / FTPS", "OneDrive", "Google Drive", "Dropbox"]
+    property string type: remote ? remote.type : "sftp"
+    readonly property bool isCloud: type === "onedrive" || type === "drive" || type === "dropbox"
+
+    // rclone option name, label, kind: text | number | password | url
+    function fieldsFor(t) {
+        if (t === "sftp") return [
+            { key: "host", label: "Server", kind: "text", required: true, hint: "nas.local oder 192.168.178.20" },
+            { key: "port", label: "Port", kind: "number", hint: "22" },
+            { key: "user", label: "Benutzer", kind: "text" },
+            { key: "pass", label: "Passwort", kind: "password" },
+            { key: "key_file", label: "Schlüsseldatei (statt Passwort)", kind: "text", hint: "/home/defaultuser/.ssh/id_ed25519" }
+        ]
+        if (t === "smb") return [
+            { key: "host", label: "Server", kind: "text", required: true, hint: "fritz.box oder 192.168.178.1" },
+            { key: "port", label: "Port", kind: "number", hint: "445" },
+            { key: "user", label: "Benutzer", kind: "text" },
+            { key: "pass", label: "Passwort", kind: "password" },
+            { key: "domain", label: "Domäne", kind: "text", hint: "WORKGROUP" }
+        ]
+        if (t === "webdav") return [
+            { key: "url", label: "Adresse", kind: "url", required: true, hint: "https://cloud.example.org/remote.php/dav/files/NAME" },
+            { key: "user", label: "Benutzer", kind: "text" },
+            { key: "pass", label: "Passwort / App-Passwort", kind: "password" }
+        ]
+        if (t === "ftp") return [
+            { key: "host", label: "Server", kind: "text", required: true, hint: "fritz.box" },
+            { key: "port", label: "Port", kind: "number", hint: "21" },
+            { key: "user", label: "Benutzer", kind: "text" },
+            { key: "pass", label: "Passwort", kind: "password" }
+        ]
+        return []
+    }
+    property var fields: fieldsFor(type)
+
+    property string token: ""
+    property string authState: ""   // "", "waiting", "ok", "failed"
+    property string authMessage: ""
+
+    function param(key) {
+        return remote && remote.params && remote.params[key] !== undefined ? String(remote.params[key]) : ""
+    }
+
+    Connections {
+        target: Rclone
+        onAuthUrl: {
+            dialog.authMessage = "Im Browser anmelden und rclone erlauben. Danach hierher zurückkehren."
+            Qt.openUrlExternally(url)
+        }
+        onAuthToken: {
+            dialog.token = token
+            dialog.authState = "ok"
+            dialog.authMessage = "Anmeldung erfolgreich."
+        }
+        onAuthFailed: {
+            dialog.authState = "failed"
+            dialog.authMessage = message
+        }
+    }
+
+    onRejected: Rclone.cancelAuthorize()
+
+    canAccept: {
+        if (!Rclone.isValidName(nameField.text.trim())) return false
+        for (var i = 0; i < fieldRepeater.count; i++) {
+            var it = fieldRepeater.itemAt(i)
+            if (it && it.required && it.value.trim() === "") return false
+        }
+        if (isCloud && isNew && token === "") return false
+        return true
+    }
+
+    onAccepted: {
+        var params = {}
+        for (var i = 0; i < fieldRepeater.count; i++) {
+            var it = fieldRepeater.itemAt(i)
+            params[it.key] = it.value.trim()
+        }
+        if (type === "webdav")
+            params["vendor"] = ["nextcloud", "owncloud", "sharepoint", "other"][vendorBox.currentIndex]
+        if (type === "ftp") {
+            params["explicit_tls"] = tlsBox.currentIndex === 1 ? "true" : "false"
+            params["tls"] = tlsBox.currentIndex === 2 ? "true" : "false"
+            params["no_check_certificate"] = certSwitch.checked ? "true" : "false"
+        }
+        if (isCloud && token !== "")
+            params["token"] = token
+        if (type === "drive" && isNew)
+            params["scope"] = "drive"
+        Rclone.saveRemote(isNew, nameField.text.trim(), type, params, {
+            "subPath": subPathField.text.trim(),
+            "cacheMode": ["writes", "full", "off"][cacheBox.currentIndex],
+            "readOnly": readOnlySwitch.checked,
+            "dirCacheTime": ["1m", "15m", "1h"][dirCacheBox.currentIndex]
+        })
+    }
+
+    SilicaFlickable {
+        anchors.fill: parent
+        contentHeight: column.height + Theme.paddingLarge
+
+        Column {
+            id: column
+            width: parent.width
+
+            DialogHeader {
+                title: dialog.isNew ? "Neue Verbindung" : dialog.remote.name
+                acceptText: "Speichern"
+            }
+
+            ComboBox {
+                visible: dialog.isNew
+                label: "Art"
+                currentIndex: dialog.types.indexOf(dialog.type)
+                menu: ContextMenu {
+                    Repeater {
+                        model: dialog.typeNames
+                        MenuItem { text: modelData }
+                    }
+                }
+                onCurrentIndexChanged: if (currentIndex >= 0) dialog.type = dialog.types[currentIndex]
+            }
+
+            TextField {
+                id: nameField
+                width: parent.width
+                readOnly: !dialog.isNew
+                text: dialog.remote ? dialog.remote.name : ""
+                label: dialog.isNew ? "Name (wird zum Ordnernamen)" : "Name"
+                placeholderText: "Name, z. B. NAS"
+                inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
+                description: text !== "" && !Rclone.isValidName(text.trim())
+                             ? "Nur Buchstaben, Ziffern, _ . - (keine Leerzeichen)"
+                             : Rclone.mountPointFor(text.trim() || "…").replace(/^\/home\/[^/]+/, "~")
+                EnterKey.iconSource: "image://theme/icon-m-enter-next"
+                EnterKey.onClicked: focus = false
+            }
+
+            // ---- server fields
+            Repeater {
+                id: fieldRepeater
+                model: dialog.fields
+                delegate: Item {
+                    property string key: modelData.key
+                    property bool required: !!modelData.required
+                    property string value: loader.item ? loader.item.text : ""
+                    width: column.width
+                    height: loader.height
+                    Loader {
+                        id: loader
+                        width: parent.width
+                        sourceComponent: modelData.kind === "password" ? pwComp : textComp
+                    }
+                    Component {
+                        id: textComp
+                        TextField {
+                            width: parent ? parent.width : 0
+                            label: modelData.label + (modelData.required ? "" : " (optional)")
+                            placeholderText: modelData.hint || modelData.label
+                            text: dialog.param(modelData.key)
+                            inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
+                                              | (modelData.kind === "number" ? Qt.ImhDigitsOnly : 0)
+                                              | (modelData.kind === "url" ? Qt.ImhUrlCharactersOnly : 0)
+                            EnterKey.iconSource: "image://theme/icon-m-enter-next"
+                            EnterKey.onClicked: focus = false
+                        }
+                    }
+                    Component {
+                        id: pwComp
+                        PasswordField {
+                            width: parent ? parent.width : 0
+                            label: modelData.label
+                            placeholderText: dialog.remote && dialog.remote.hasPassword
+                                             ? "unverändert lassen" : modelData.label
+                            EnterKey.iconSource: "image://theme/icon-m-enter-next"
+                            EnterKey.onClicked: focus = false
+                        }
+                    }
+                }
+            }
+
+            ComboBox {
+                id: vendorBox
+                visible: dialog.type === "webdav"
+                label: "Server-Art"
+                currentIndex: Math.max(0, ["nextcloud", "owncloud", "sharepoint", "other"].indexOf(dialog.param("vendor") || "nextcloud"))
+                menu: ContextMenu {
+                    MenuItem { text: "Nextcloud" }
+                    MenuItem { text: "ownCloud" }
+                    MenuItem { text: "SharePoint" }
+                    MenuItem { text: "Anderer" }
+                }
+            }
+
+            ComboBox {
+                id: tlsBox
+                visible: dialog.type === "ftp"
+                label: "Verschlüsselung"
+                currentIndex: dialog.param("tls") === "true" ? 2 : dialog.param("explicit_tls") === "true" || dialog.isNew ? 1 : 0
+                menu: ContextMenu {
+                    MenuItem { text: "Keine (unsicher)" }
+                    MenuItem { text: "Explizites TLS (FTPES)" }
+                    MenuItem { text: "Implizites TLS (FTPS, Port 990)" }
+                }
+            }
+            TextSwitch {
+                id: certSwitch
+                visible: dialog.type === "ftp" && tlsBox.currentIndex > 0
+                text: "Zertifikat nicht prüfen"
+                description: "Für Router und NAS mit selbst ausgestelltem Zertifikat"
+                checked: dialog.param("no_check_certificate") === "true"
+            }
+
+            // ---- cloud login
+            Column {
+                visible: dialog.isCloud
+                width: parent.width
+                spacing: Theme.paddingMedium
+
+                Label {
+                    x: Theme.horizontalPageMargin
+                    width: parent.width - 2*x
+                    wrapMode: Text.WordWrap
+                    font.pixelSize: Theme.fontSizeSmall
+                    color: Theme.highlightColor
+                    text: !dialog.isNew && dialog.remote.hasToken && dialog.token === ""
+                          ? "Angemeldet. Neu anmelden nur, wenn die Verbindung nicht mehr geht."
+                          : "Die Anmeldung läuft im Browser. rclone wartet auf dem Telefon auf die Rückmeldung."
+                }
+                Button {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: Rclone.authorizing ? "Abbrechen" : "Im Browser anmelden"
+                    onClicked: {
+                        if (Rclone.authorizing) {
+                            Rclone.cancelAuthorize()
+                            dialog.authState = ""
+                            dialog.authMessage = ""
+                        } else {
+                            dialog.authState = "waiting"
+                            dialog.authMessage = "Starte Anmeldung …"
+                            Rclone.startAuthorize(dialog.type)
+                        }
+                    }
+                }
+                Label {
+                    visible: dialog.authMessage !== ""
+                    x: Theme.horizontalPageMargin
+                    width: parent.width - 2*x
+                    wrapMode: Text.WordWrap
+                    font.pixelSize: Theme.fontSizeSmall
+                    color: dialog.authState === "failed" ? Theme.errorColor : Theme.highlightColor
+                    text: dialog.authMessage
+                }
+                TextArea {
+                    width: parent.width
+                    label: "Oder Token einfügen"
+                    placeholderText: "Token von „rclone authorize " + dialog.type + "“ am PC"
+                    font.pixelSize: Theme.fontSizeExtraSmall
+                    text: dialog.token
+                    onTextChanged: if (text.trim() !== dialog.token) dialog.token = text.trim()
+                }
+            }
+
+            SectionHeader { text: "Einbinden" }
+
+            TextField {
+                id: subPathField
+                width: parent.width
+                label: "Unterordner auf dem Server (optional)"
+                placeholderText: dialog.type === "smb" ? "Freigabe/Ordner, leer = alle Freigaben" : "leer = Hauptordner"
+                text: dialog.remote ? dialog.remote.subPath : ""
+                inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
+                EnterKey.iconSource: "image://theme/icon-m-enter-close"
+                EnterKey.onClicked: focus = false
+            }
+
+            ComboBox {
+                id: cacheBox
+                label: "Zwischenspeicher"
+                currentIndex: Math.max(0, ["writes", "full", "off"].indexOf(dialog.remote ? dialog.remote.cacheMode : "writes"))
+                description: [
+                    "Geschriebene Dateien landen erst auf dem Telefon und werden sofort danach hochgeladen. Alle Apps können schreiben.",
+                    "Auch gelesene Dateien werden zwischengespeichert: gut für Videos und Musik, braucht Platz.",
+                    "Alles geht direkt zum Server. Manche Apps können dann nicht speichern."
+                ][currentIndex]
+                menu: ContextMenu {
+                    MenuItem { text: "Beim Schreiben (empfohlen)" }
+                    MenuItem { text: "Vollständig" }
+                    MenuItem { text: "Aus" }
+                }
+            }
+
+            ComboBox {
+                id: dirCacheBox
+                label: "Ordnerlisten merken"
+                currentIndex: Math.max(0, ["1m", "15m", "1h"].indexOf(dialog.remote ? dialog.remote.dirCacheTime : "1m"))
+                description: currentIndex === 0
+                             ? "Änderungen auf dem Server erscheinen nach spätestens einer Minute."
+                             : "Schon geöffnete Ordner erscheinen sofort, auch wenn eine Festplatte am Router schläft. "
+                               + "Änderungen, die andere auf dem Server machen, erscheinen erst nach dieser Zeit."
+                menu: ContextMenu {
+                    MenuItem { text: "1 Minute" }
+                    MenuItem { text: "15 Minuten" }
+                    MenuItem { text: "1 Stunde" }
+                }
+            }
+
+            TextSwitch {
+                id: readOnlySwitch
+                text: "Nur lesen"
+                description: "Schützt die Dateien auf dem Server vor Änderungen und Löschen"
+                checked: dialog.remote ? dialog.remote.readOnly : false
+            }
+        }
+    }
+}

@@ -1,0 +1,42 @@
+import QtQuick 2.0
+import Sailfish.Silica 1.0
+import harbour.fernablage 1.0
+import "pages"
+
+ApplicationWindow {
+    id: app
+
+    // poll the upload state only while the app is in front (uploads that are
+    // still running keep the polling on, see RcloneManager::updatePolling)
+    Binding {
+        target: Rclone
+        property: "active"
+        value: Qt.application.state === Qt.ApplicationActive
+    }
+
+    function formatBytes(b) {
+        if (b < 0) return "?"
+        var units = ["B", "KB", "MB", "GB", "TB"]
+        var i = 0
+        while (b >= 1024 && i < units.length - 1) { b /= 1024; i++ }
+        return (i === 0 ? b : b.toFixed(1)).toString().replace(".", ",") + " " + units[i]
+    }
+
+    // short text for the second line of a connection
+    function statusText(r) {
+        if (r.busy) return r.busyText
+        if (r.waitingUnmount) return "Trennt nach " + (r.uploadsQueued + r.uploadsInProgress) + " Uploads …"
+        if (r.mounted) {
+            var up = r.uploadsQueued + r.uploadsInProgress
+            if (up > 0) return "Lädt hoch: " + up + (up === 1 ? " Datei" : " Dateien")
+            if (r.warmText) return "Eingebunden · " + r.warmText
+            return "Eingebunden: " + r.mountPoint.replace(/^\/home\/[^/]+/, "~")
+        }
+        if (r.cachePending > 0) return r.cachePending + " Dateien warten auf Upload – einbinden"
+        return "Nicht eingebunden"
+    }
+
+    initialPage: Component { MainPage { } }
+    cover: Qt.resolvedUrl("cover/CoverPage.qml")
+    allowedOrientations: defaultAllowedOrientations
+}

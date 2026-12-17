@@ -1,0 +1,174 @@
+#ifndef RCLONEMANAGER_H
+#define RCLONEMANAGER_H
+
+#include <QHash>
+#include <QObject>
+#include <QPointer>
+#include <QProcess>
+#include <QSet>
+#include <QSettings>
+#include <QTimer>
+#include <QVariantList>
+
+#include "rcclient.h"
+#include "secretstore.h"
+
+class RcloneInstaller;
+
+// QML singleton "Rclone": runs "rclone rcd" as a systemd user unit and
+// manages the remotes and their FUSE mounts through its rc API.
+class RcloneManager : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(bool installed READ installed NOTIFY installedChanged)
+    Q_PROPERTY(QString version READ version NOTIFY installedChanged)
+    Q_PROPERTY(bool daemonRunning READ daemonRunning NOTIFY daemonRunningChanged)
+    Q_PROPERTY(bool starting READ starting NOTIFY startingChanged)
+    Q_PROPERTY(QVariantList remotes READ remotes NOTIFY remotesChanged)
+    Q_PROPERTY(int mountedCount READ mountedCount NOTIFY remotesChanged)
+    Q_PROPERTY(int pendingUploads READ pendingUploads NOTIFY remotesChanged)
+    Q_PROPERTY(int failedUploads READ failedUploads NOTIFY remotesChanged)
+    Q_PROPERTY(QString mountBase READ mountBase WRITE setMountBase NOTIFY mountBaseChanged)
+    Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
+    Q_PROPERTY(bool active READ active WRITE setActive NOTIFY activeChanged)
+    Q_PROPERTY(bool authorizing READ authorizing NOTIFY authorizingChanged)
+    // "" (not known yet), "encrypted", "locked" (key not readable),
+    // "pending" (plain, encrypted once nothing is mounted), "unavailable" (no Secrets)
+    Q_PROPERTY(QString configState READ configState NOTIFY configStateChanged)
+
+public:
+    explicit RcloneManager(RcloneInstaller* installer, QObject* parent = nullptr);
+
+    bool installed() const;
+    QString version() const { return m_version; }
+    bool daemonRunning() const { return m_daemonRunning; }
+    bool starting() const { return m_starting; }
+    QVariantList remotes() const { return m_remotes; }
+    int mountedCount() const;
+    int pendingUploads() const;
+    int failedUploads() const;
+    QString mountBase() const;
+    void setMountBase(const QString& path);
+    QString lastError() const { return m_lastError; }
+    bool active() const { return m_active; }
+    void setActive(bool a);
+    bool authorizing() const { return m_authProc != nullptr; }
+    QString configState() const { return m_configState; }
+
+    Q_INVOKABLE void startDaemon();
+    Q_INVOKABLE void refresh();
+    Q_INVOKABLE void clearError();
+    // only in state "locked": moves the unreadable rclone.conf aside and starts over
+    Q_INVOKABLE void resetCredentials();
+
+    Q_INVOKABLE void mount(const QString& name);
+    // force: unmount even though uploads are still waiting (they stay in the
+    // cache and continue at the next mount)
+    Q_INVOKABLE void unmount(const QString& name, bool force = false);
+    // unmount as soon as the uploads of this remote are done
+    Q_INVOKABLE void unmountWhenDone(const QString& name);
+    Q_INVOKABLE void cancelUnmountWhenDone(const QString& name);
+
+    Q_INVOKABLE QString mountPointFor(const QString& name) const;
+    Q_INVOKABLE QVariantMap remoteByName(const QString& name) const;
+    Q_INVOKABLE bool isValidName(const QString& name) const;
+
+    // isNew: config/create, else config/update. Empty password fields keep the
+    // stored password. appOpts: subPath, cacheMode, readOnly.
+    Q_INVOKABLE void saveRemote(bool isNew, const QString& name, const QString& type,
+                                const QVariantMap& params, const QVariantMap& appOpts);
+    Q_INVOKABLE void deleteRemote(const QString& name);
+    Q_INVOKABLE void testRemote(const QString& name);
+    Q_INVOKABLE void queryAbout(const QString& name);
+
+    // OAuth login for onedrive, drive, dropbox through "rclone authorize"
+    Q_INVOKABLE void startAuthorize(const QString& type);
+    Q_INVOKABLE void cancelAuthorize();
+
+    // called when the app quits: stops rcd if nothing is mounted
+    void shutdown();
+
+signals:
+    void installedChanged();
+    void daemonRunningChanged();
+    void startingChanged();
+    void remotesChanged();
+    void mountBaseChanged();
+    void lastErrorChanged();
+    void activeChanged();
+    void authorizingChanged();
+    void configStateChanged();
+
+    void unmountBlocked(const QString& name, int pending, int failed);
+    void testFinished(const QString& name, bool ok, const QString& message);
+    void aboutResult(const QString& name, bool ok, double total, double used, double free, const QString& message);
+    void remoteSaved(const QString& name);
+    void authUrl(const QString& url);
+    void authToken(const QString& token);
+    void authFailed(const QString& message);
+
+private:
+    void onDaemonUp();
+    void prepareConfig();
+    void encryptConfig(const QString& key);
+    void setConfigState(const QString& s);
+    bool configUsable() const;
+    void fixPermissions();
+    static QString friendlyError(const QString& err);
+    void onInstalled(bool ok, const QString& message, const QString& version);
+    void loadVersion();
+    bool ensureEnvFile(bool regenerate);
+    void ensureShim();
+    void setDaemonRunning(bool r);
+    void setStarting(bool s);
+    void setError(const QString& e);
+    void pingThenStart(int attempt);
+    void waitForDaemon(int triesLeft, bool retried);
+    void cleanupStaleMounts(const QSet<QString>& liveMountPoints);
+    void runSystemctl(const QStringList& args, std::function<void(int)> done);
+    void warmUp(const QString& name);
+    void warmStep(const QString& name, const QString& fs, const QStringList& dirs, int i, int gen);
+    void stopWarmUp(const QString& name);
+    void doUnmount(const QString& name, const QString& mountPoint);
+    void continueConfig(const QString& name, const QVariantMap& resp, int round);
+    void finishSave(const QString& name, const QString& error);
+    int dirtyFilesInCache(const QString& name) const;
+    QString fsFor(const QString& name) const;
+    void setBusy(const QString& name, const QString& text);
+    void rebuild();
+    void updatePolling();
+    static QString typeLabel(const QString& type);
+
+    RcloneInstaller* m_installer;
+    RcClient m_rc;
+    QSettings m_settings;
+    QTimer m_poll;
+    QString m_version;
+    bool m_daemonRunning = false;
+    bool m_starting = false;
+    bool m_active = true;
+    bool m_refreshing = false;
+    bool m_refreshAgain = false;
+    QString m_lastError;
+
+    // raw state from the last refresh
+    QVariantMap m_config;                   // name -> params (config/dump)
+    QHash<QString, QString> m_mountPoints;  // name -> mount point
+    QHash<QString, QString> m_mountFs;      // name -> fs string
+    QHash<QString, QVariantMap> m_stats;    // name -> diskCache stats
+    QHash<QString, QString> m_busy;         // name -> what is going on
+    QHash<QString, QString> m_remoteError;  // name -> last error
+    QSet<QString> m_unmountWhenDone;
+    QHash<QString, QString> m_warmup;       // name -> progress text while folders are read ahead
+    QHash<QString, int> m_warmGen;          // name -> generation, so a stale warm-up stops
+    QVariantList m_remotes;
+
+    SecretStore m_secrets;
+    QString m_configState;
+    bool m_encryptTried = false;
+
+    QPointer<QProcess> m_authProc;
+    QString m_authOutput;
+};
+
+#endif

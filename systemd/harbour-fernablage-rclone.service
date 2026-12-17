@@ -1,0 +1,14 @@
+[Unit]
+Description=Fernablage: rclone remote control holding the network mounts
+
+[Service]
+Type=simple
+# RCLONE_RC_ADDR, RCLONE_RC_USER and RCLONE_RC_PASS, written by the app (mode 0600)
+EnvironmentFile=%h/.local/share/harbour-fernablage/rcd.env
+# bin/fusermount3 links to the system fusermount: rclone only looks for fusermount3
+Environment=PATH=%h/.local/share/harbour-fernablage/bin:/usr/bin:/bin
+ExecStart=%h/.local/share/harbour-fernablage/rclone rcd --config %h/.local/share/harbour-fernablage/rclone.conf --cache-dir %h/.local/share/harbour-fernablage/cache --log-level NOTICE
+# rclone unmounts everything on SIGTERM
+TimeoutStopSec=30
+# config, cache and logs only for the own user
+UMask=0077

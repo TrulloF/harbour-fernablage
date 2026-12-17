@@ -1,0 +1,1154 @@
+#include "rclonemanager.h"
+#include "paths.h"
+#include "rcloneinstaller.h"
+
+#include <QDateTime>
+#include <QDir>
+#include <QProcessEnvironment>
+#include <QDirIterator>
+#include <QFile>
+#include <QFileInfo>
+#include <QRegularExpression>
+#include <QSharedPointer>
+
+namespace {
+
+const int kPollMs = 2000;
+// name of the secret that holds the rclone.conf key
+const QString kKeyName = QStringLiteral("configkey");
+
+bool configIsEncrypted()
+{
+    QFile f(Paths::configFile());
+    return f.open(QIODevice::ReadOnly) && f.readLine().startsWith("# Encrypted rclone configuration File");
+}
+
+void setMode(const QString& path, QFileDevice::Permissions mode)
+{
+    if (QFileInfo::exists(path))
+        QFile::setPermissions(path, mode);
+}
+
+// fields that hold secrets: never shown, never sent back unchanged
+const QStringList kSecretKeys = {
+    QStringLiteral("pass"), QStringLiteral("key_file_pass"), QStringLiteral("key_pem"),
+    QStringLiteral("token"), QStringLiteral("client_secret"), QStringLiteral("bearer_token"),
+};
+
+QString randomHex(int bytes)
+{
+    QFile f(QStringLiteral("/dev/urandom"));
+    if (f.open(QIODevice::ReadOnly))
+        return QString::fromLatin1(f.read(bytes).toHex());
+    return QString::number(qrand()) + QString::number(qrand());
+}
+
+int countPending(const QVariantMap& s) { return s.value(QStringLiteral("uploadsQueued")).toInt() + s.value(QStringLiteral("uploadsInProgress")).toInt(); }
+int countFailed(const QVariantMap& s) { return s.value(QStringLiteral("erroredFiles")).toInt(); }
+
+// fuse.rclone mount points from /proc/mounts (spaces come escaped as \040)
+QStringList rcloneMountsInSystem()
+{
+    QStringList result;
+    QFile f(QStringLiteral("/proc/mounts"));
+    if (!f.open(QIODevice::ReadOnly))
+        return result;
+    const QList<QByteArray> lines = f.readAll().split('\n');
+    for (const QByteArray& line : lines) {
+        const QList<QByteArray> parts = line.split(' ');
+        if (parts.size() < 3 || parts.at(2) != "fuse.rclone")
+            continue;
+        QString mp = QString::fromUtf8(parts.at(1));
+        mp.replace(QStringLiteral("\\040"), QStringLiteral(" "));
+        result << mp;
+    }
+    return result;
+}
+
+} // namespace
+
+RcloneManager::RcloneManager(RcloneInstaller* installer, QObject* parent)
+    : QObject(parent)
+    , m_installer(installer)
+    , m_settings(Paths::settingsFile(), QSettings::IniFormat)
+{
+    QDir().mkpath(Paths::dataDir());
+    fixPermissions();
+    loadVersion();
+    connect(m_installer, &RcloneInstaller::finished, this, &RcloneManager::onInstalled);
+    m_poll.setInterval(kPollMs);
+    connect(&m_poll, &QTimer::timeout, this, &RcloneManager::refresh);
+    if (installed())
+        QTimer::singleShot(0, this, &RcloneManager::startDaemon);
+}
+
+bool RcloneManager::installed() const
+{
+    return QFileInfo(Paths::rcloneBin()).isExecutable();
+}
+
+void RcloneManager::loadVersion()
+{
+    QFile vf(Paths::versionFile());
+    m_version = vf.open(QIODevice::ReadOnly) ? QString::fromUtf8(vf.readAll()).trimmed() : QString();
+}
+
+void RcloneManager::onInstalled(bool ok, const QString&, const QString&)
+{
+    loadVersion();
+    emit installedChanged();
+    if (!ok)
+        return;
+    if (m_daemonRunning && mountedCount() == 0) {
+        // load the new binary
+        setDaemonRunning(false);
+        setStarting(true);
+        runSystemctl({ QStringLiteral("--user"), QStringLiteral("restart"), Paths::unitName() },
+                     [this](int) { waitForDaemon(30, true); });
+    } else if (!m_daemonRunning) {
+        startDaemon();
+    }
+}
+
+// ---------------------------------------------------------------- properties
+
+int RcloneManager::mountedCount() const
+{
+    return m_mountPoints.size();
+}
+
+int RcloneManager::pendingUploads() const
+{
+    int n = 0;
+    for (const QVariantMap& s : m_stats)
+        n += countPending(s);
+    return n;
+}
+
+int RcloneManager::failedUploads() const
+{
+    int n = 0;
+    for (const QVariantMap& s : m_stats)
+        n += countFailed(s);
+    return n;
+}
+
+QString RcloneManager::mountBase() const
+{
+    return m_settings.value(QStringLiteral("mountBase"), QDir::homePath() + QStringLiteral("/Remote")).toString();
+}
+
+void RcloneManager::setMountBase(const QString& path)
+{
+    QString p = QDir::cleanPath(path.trimmed());
+    if (p.isEmpty() || p == mountBase())
+        return;
+    if (mountedCount() > 0) {
+        setError(QStringLiteral("Erst alle Verbindungen trennen, dann den Ordner ändern"));
+        emit mountBaseChanged();
+        return;
+    }
+    if (!p.startsWith(QLatin1Char('/')))
+        p = QDir::homePath() + QLatin1Char('/') + p;
+    m_settings.setValue(QStringLiteral("mountBase"), p);
+    emit mountBaseChanged();
+    rebuild();
+}
+
+void RcloneManager::setActive(bool a)
+{
+    if (a == m_active)
+        return;
+    m_active = a;
+    emit activeChanged();
+    if (a)
+        refresh();
+    updatePolling();
+}
+
+void RcloneManager::setDaemonRunning(bool r)
+{
+    if (r == m_daemonRunning)
+        return;
+    m_daemonRunning = r;
+    emit daemonRunningChanged();
+    updatePolling();
+}
+
+void RcloneManager::setStarting(bool s)
+{
+    if (s == m_starting)
+        return;
+    m_starting = s;
+    emit startingChanged();
+}
+
+void RcloneManager::setError(const QString& e)
+{
+    if (e == m_lastError)
+        return;
+    m_lastError = e;
+    emit lastErrorChanged();
+}
+
+void RcloneManager::clearError()
+{
+    setError(QString());
+}
+
+void RcloneManager::updatePolling()
+{
+    const bool on = m_daemonRunning
+        && ((m_active && mountedCount() > 0) || !m_unmountWhenDone.isEmpty() || pendingUploads() > 0);
+    if (on && !m_poll.isActive())
+        m_poll.start();
+    else if (!on && m_poll.isActive())
+        m_poll.stop();
+}
+
+// ---------------------------------------------------------------- daemon
+
+bool RcloneManager::ensureEnvFile(bool regenerate)
+{
+    QString addr, user, pass;
+    QFile f(Paths::envFile());
+    if (!regenerate && f.open(QIODevice::ReadOnly)) {
+        const QList<QByteArray> lines = f.readAll().split('\n');
+        for (const QByteArray& l : lines) {
+            const int eq = l.indexOf('=');
+            if (eq < 0)
+                continue;
+            const QByteArray k = l.left(eq).trimmed();
+            const QString v = QString::fromUtf8(l.mid(eq + 1).trimmed());
+            if (k == "RCLONE_RC_ADDR")
+                addr = v;
+            else if (k == "RCLONE_RC_USER")
+                user = v;
+            else if (k == "RCLONE_RC_PASS")
+                pass = v;
+        }
+        f.close();
+    }
+    int port = addr.section(QLatin1Char(':'), -1).toInt();
+    if (port <= 0 || user.isEmpty() || pass.isEmpty()) {
+        port = 20000 + int(randomHex(2).toUInt(nullptr, 16) % 30000);
+        user = QStringLiteral("fernablage");
+        pass = randomHex(24);
+        if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            setError(QStringLiteral("Kann %1 nicht schreiben").arg(f.fileName()));
+            return false;
+        }
+        // owner only, before the password goes in
+        f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+        f.write(QStringLiteral("RCLONE_RC_ADDR=127.0.0.1:%1\nRCLONE_RC_USER=%2\nRCLONE_RC_PASS=%3\n")
+                    .arg(port).arg(user, pass).toUtf8());
+        f.close();
+    }
+    m_rc.setEndpoint(port, user, pass);
+    return true;
+}
+
+void RcloneManager::ensureShim()
+{
+    QDir().mkpath(Paths::shimDir());
+    QString target;
+    for (const QString& c : { QStringLiteral("/usr/bin/fusermount3"), QStringLiteral("/bin/fusermount3"),
+                              QStringLiteral("/usr/bin/fusermount"), QStringLiteral("/bin/fusermount") }) {
+        if (QFileInfo(c).isExecutable()) {
+            target = c;
+            break;
+        }
+    }
+    if (target.isEmpty())
+        return;
+    const QString link = Paths::shimDir() + QStringLiteral("/fusermount3");
+    if (QFileInfo(link).symLinkTarget() == target)
+        return;
+    QFile::remove(link);
+    QFile::link(target, link);
+}
+
+void RcloneManager::runSystemctl(const QStringList& args, std::function<void(int)> done)
+{
+    QProcess* p = new QProcess(this);
+    connect(p, static_cast<void (QProcess::*)(int, QProcess::ExitStatus)>(&QProcess::finished), this,
+            [p, done](int code, QProcess::ExitStatus st) {
+                p->deleteLater();
+                done(st == QProcess::NormalExit ? code : -1);
+            });
+    connect(p, &QProcess::errorOccurred, this, [p, done](QProcess::ProcessError e) {
+        if (e == QProcess::FailedToStart) {
+            p->deleteLater();
+            done(-1);
+        }
+    });
+    p->start(QStringLiteral("systemctl"), args);
+}
+
+void RcloneManager::startDaemon()
+{
+    if (!installed() || m_starting)
+        return;
+    if (!ensureEnvFile(false))
+        return;
+    ensureShim();
+    QDir().mkpath(Paths::cacheDir());
+    setStarting(true);
+    pingThenStart(0);
+}
+
+void RcloneManager::pingThenStart(int attempt)
+{
+    m_rc.call(QStringLiteral("core/pid"), QVariantMap(), [this, attempt](const QVariantMap&, const QString& err) {
+        if (err.isEmpty()) {
+            onDaemonUp();
+            return;
+        }
+        const QStringList start = { QStringLiteral("--user"), QStringLiteral("start"), Paths::unitName() };
+        runSystemctl({ QStringLiteral("--user"), QStringLiteral("daemon-reload") }, [this, attempt, start](int) {
+        runSystemctl(start, [this, attempt, start](int code) {
+            if (code == 0) {
+                waitForDaemon(30, false);
+            } else if (attempt == 0) {
+                // a freshly installed unit file may need a reload of the user manager
+                runSystemctl({ QStringLiteral("--user"), QStringLiteral("daemon-reload") },
+                             [this](int) { pingThenStart(1); });
+            } else {
+                setStarting(false);
+                setError(QStringLiteral("rclone-Dienst lässt sich nicht starten (systemctl --user start %1)").arg(Paths::unitName()));
+            }
+        });
+        });
+    }, 2000);
+}
+
+void RcloneManager::waitForDaemon(int triesLeft, bool retried)
+{
+    m_rc.call(QStringLiteral("core/pid"), QVariantMap(), [this, triesLeft, retried](const QVariantMap&, const QString& err) {
+        if (err.isEmpty()) {
+            clearError();
+            onDaemonUp();
+            return;
+        }
+        if (triesLeft > 0) {
+            QTimer::singleShot(300, this, [this, triesLeft, retried]() { waitForDaemon(triesLeft - 1, retried); });
+            return;
+        }
+        if (!retried) {
+            // maybe the port is taken: pick a new one and restart
+            ensureEnvFile(true);
+            runSystemctl({ QStringLiteral("--user"), QStringLiteral("restart"), Paths::unitName() },
+                         [this](int) { waitForDaemon(30, true); });
+            return;
+        }
+        setStarting(false);
+        setError(QStringLiteral("rclone-Dienst antwortet nicht. Details: journalctl --user -u %1").arg(Paths::unitName()));
+    }, 1000);
+}
+
+void RcloneManager::cleanupStaleMounts(const QSet<QString>& liveMountPoints)
+{
+    // left behind when rclone died: "Transport endpoint is not connected"
+    const QString base = mountBase() + QLatin1Char('/');
+    for (const QString& mp : rcloneMountsInSystem()) {
+        if (mp.startsWith(base) && !liveMountPoints.contains(mp))
+            QProcess::execute(Paths::shimDir() + QStringLiteral("/fusermount3"),
+                              { QStringLiteral("-u"), QStringLiteral("-z"), mp });
+    }
+}
+
+void RcloneManager::shutdown()
+{
+    cancelAuthorize();
+    if (m_daemonRunning && mountedCount() == 0)
+        QProcess::execute(QStringLiteral("systemctl"), { QStringLiteral("--user"), QStringLiteral("stop"), Paths::unitName() });
+}
+
+// ---------------------------------------------------------------- credentials
+
+void RcloneManager::fixPermissions()
+{
+    // 0.1.0 ran without a umask and left everything world-writable
+    const QFileDevice::Permissions dir = QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner;
+    const QFileDevice::Permissions file = QFileDevice::ReadOwner | QFileDevice::WriteOwner;
+    setMode(Paths::dataDir(), dir);
+    setMode(Paths::shimDir(), dir);
+    setMode(Paths::cacheDir(), dir);
+    setMode(Paths::rcloneBin(), dir);
+    for (const QString& f : { Paths::settingsFile(), Paths::versionFile(), Paths::configFile(), Paths::envFile() })
+        setMode(f, file);
+    setMode(mountBase(), dir | QFileDevice::ReadGroup | QFileDevice::ExeGroup | QFileDevice::ReadOther | QFileDevice::ExeOther);
+}
+
+QString RcloneManager::friendlyError(const QString& err)
+{
+    if (err.contains(QStringLiteral("x509")) || err.contains(QStringLiteral("certificate"), Qt::CaseInsensitive))
+        return err + QStringLiteral("\n\nDer Server hat ein selbst ausgestelltes Zertifikat (üblich bei Fritz!Box und NAS). "
+                                    "Bei FTP: „Bearbeiten“ → „Zertifikat nicht prüfen“ einschalten.");
+    if (err.contains(QStringLiteral("Failed to read line")))
+        return QStringLiteral("Die Zugangsdaten sind noch gesperrt (nicht entschlüsselt).");
+    return err;
+}
+
+void RcloneManager::setConfigState(const QString& st)
+{
+    if (st == m_configState)
+        return;
+    m_configState = st;
+    emit configStateChanged();
+}
+
+bool RcloneManager::configUsable() const
+{
+    return m_configState == QLatin1String("encrypted") || m_configState == QLatin1String("pending")
+        || m_configState == QLatin1String("unavailable");
+}
+
+void RcloneManager::onDaemonUp()
+{
+    setStarting(false);
+    setDaemonRunning(true);
+    prepareConfig();
+}
+
+// rclone.conf is encrypted with a random key that lives only in Sailfish
+// Secrets; the running rcd gets it through config/unlock.
+void RcloneManager::prepareConfig()
+{
+    QString key = m_secrets.load(kKeyName);
+    if (configIsEncrypted()) {
+        if (key.isEmpty()) {
+            setConfigState(QStringLiteral("locked"));
+            setError(QStringLiteral("Der Schlüssel für die Zugangsdaten ist in Sailfish Secrets nicht lesbar (%1).")
+                         .arg(m_secrets.lastError()));
+            rebuild();
+            return;
+        }
+        m_rc.call(QStringLiteral("config/unlock"), { { QStringLiteral("configPassword"), key } },
+                  [this](const QVariantMap&, const QString& err) {
+                      if (!err.isEmpty()) {
+                          setConfigState(QStringLiteral("locked"));
+                          setError(QStringLiteral("Die Zugangsdaten lassen sich nicht entschlüsseln: %1").arg(err));
+                          rebuild();
+                          return;
+                      }
+                      setConfigState(QStringLiteral("encrypted"));
+                      refresh();
+                  }, 30000);
+        return;
+    }
+
+    // still plain (new install or 0.1.0)
+    if (key.isEmpty()) {
+        const QString fresh = randomHex(32);
+        if (!m_secrets.store(kKeyName, fresh) || m_secrets.load(kKeyName) != fresh) {
+            setConfigState(QStringLiteral("unavailable"));
+            setError(QStringLiteral("Sailfish Secrets ist nicht erreichbar (%1). Die vorhandenen Zugangsdaten bleiben unverschlüsselt, neue lassen sich nicht speichern.")
+                         .arg(m_secrets.lastError()));
+            refresh();
+            return;
+        }
+        key = fresh;
+    }
+    if (m_encryptTried) {
+        // encryptConfig failed in this session: do not loop
+        setConfigState(QStringLiteral("unavailable"));
+        refresh();
+        return;
+    }
+    m_rc.call(QStringLiteral("mount/listmounts"), QVariantMap(), [this, key](const QVariantMap& res, const QString& err) {
+        if (err.isEmpty() && !res.value(QStringLiteral("mountPoints")).toList().isEmpty()) {
+            // rcd must restart to encrypt: wait until nothing is mounted
+            setConfigState(QStringLiteral("pending"));
+            refresh();
+            return;
+        }
+        encryptConfig(key);
+    }, 10000);
+}
+
+void RcloneManager::encryptConfig(const QString& key)
+{
+    m_encryptTried = true;
+    setDaemonRunning(false);
+    setStarting(true);
+    runSystemctl({ QStringLiteral("--user"), QStringLiteral("stop"), Paths::unitName() }, [this, key](int) {
+        QProcess p;
+        // the key reaches rclone through the environment, never the command line
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(QStringLiteral("FERNABLAGE_KEY"), key);
+        p.setProcessEnvironment(env);
+        p.setProcessChannelMode(QProcess::MergedChannels);
+        p.setStandardInputFile(QProcess::nullDevice());
+        p.start(Paths::rcloneBin(), { QStringLiteral("config"), QStringLiteral("encryption"), QStringLiteral("set"),
+                                      QStringLiteral("--config"), Paths::configFile(),
+                                      QStringLiteral("--password-command"), QStringLiteral("printenv FERNABLAGE_KEY") });
+        const bool finished = p.waitForFinished(30000);
+        const QString out = QString::fromUtf8(p.readAll()).trimmed();
+        if (!finished || p.exitCode() != 0 || !configIsEncrypted()) {
+            p.kill();
+            setError(QStringLiteral("Verschlüsseln der Zugangsdaten fehlgeschlagen: %1").arg(out.section(QLatin1Char('\n'), -1)));
+        }
+        QFile::setPermissions(Paths::configFile(), QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+        runSystemctl({ QStringLiteral("--user"), QStringLiteral("start"), Paths::unitName() },
+                     [this](int) { waitForDaemon(30, true); });
+    });
+}
+
+void RcloneManager::resetCredentials()
+{
+    if (m_configState != QLatin1String("locked"))
+        return;
+    m_rc.call(QStringLiteral("mount/listmounts"), QVariantMap(), [this](const QVariantMap& res, const QString&) {
+        if (!res.value(QStringLiteral("mountPoints")).toList().isEmpty()) {
+            setError(QStringLiteral("Es ist noch etwas eingebunden – erst neu starten"));
+            return;
+        }
+        const QString aside = Paths::configFile() + QStringLiteral(".unlesbar-")
+            + QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"));
+        QFile::rename(Paths::configFile(), aside);
+        m_secrets.remove(kKeyName);
+        m_encryptTried = false;
+        clearError();
+        setConfigState(QString());
+        setDaemonRunning(false);
+        setStarting(true);
+        runSystemctl({ QStringLiteral("--user"), QStringLiteral("restart"), Paths::unitName() },
+                     [this](int) { waitForDaemon(30, true); });
+    }, 10000);
+}
+
+// ---------------------------------------------------------------- state
+
+void RcloneManager::refresh()
+{
+    if (!m_daemonRunning || !configUsable())
+        return;
+    if (m_refreshing) {
+        m_refreshAgain = true;
+        return;
+    }
+    m_refreshing = true;
+
+    m_rc.call(QStringLiteral("config/dump"), QVariantMap(), [this](const QVariantMap& dump, const QString& err) {
+        if (!err.isEmpty()) {
+            m_refreshing = false;
+            m_mountPoints.clear();
+            m_mountFs.clear();
+            m_stats.clear();
+            setDaemonRunning(false);
+            setError(QStringLiteral("Verbindung zum rclone-Dienst verloren: %1").arg(err));
+            rebuild();
+            return;
+        }
+        m_config = dump;
+        m_rc.call(QStringLiteral("mount/listmounts"), QVariantMap(), [this](const QVariantMap& res, const QString& err) {
+            QHash<QString, QString> mps, fss;
+            QSet<QString> live;
+            if (err.isEmpty()) {
+                for (const QVariant& v : res.value(QStringLiteral("mountPoints")).toList()) {
+                    const QVariantMap m = v.toMap();
+                    const QString fs = m.value(QStringLiteral("Fs")).toString();
+                    const QString mp = m.value(QStringLiteral("MountPoint")).toString();
+                    const QString name = fs.section(QLatin1Char(':'), 0, 0);
+                    mps.insert(name, mp);
+                    fss.insert(name, fs);
+                    live.insert(mp);
+                }
+            }
+            m_mountPoints = mps;
+            m_mountFs = fss;
+            cleanupStaleMounts(live);
+
+            if (fss.isEmpty()) {
+                m_stats.clear();
+                m_refreshing = false;
+                rebuild();
+                if (m_configState == QLatin1String("pending") && m_busy.isEmpty())
+                    QTimer::singleShot(0, this, &RcloneManager::prepareConfig);
+                return;
+            }
+            // collect the upload state of every mount
+            QSharedPointer<int> left(new int(fss.size()));
+            QSharedPointer<QHash<QString, QVariantMap>> stats(new QHash<QString, QVariantMap>());
+            for (auto it = fss.constBegin(); it != fss.constEnd(); ++it) {
+                const QString name = it.key();
+                m_rc.call(QStringLiteral("vfs/stats"), { { QStringLiteral("fs"), it.value() } },
+                          [this, name, left, stats](const QVariantMap& r, const QString&) {
+                              stats->insert(name, r.value(QStringLiteral("diskCache")).toMap());
+                              if (--(*left) > 0)
+                                  return;
+                              m_stats = *stats;
+                              m_refreshing = false;
+
+                              // pending "disconnect when uploads are done"
+                              for (const QString& n : m_unmountWhenDone.toList()) {
+                                  if (!m_mountPoints.contains(n)) {
+                                      m_unmountWhenDone.remove(n);
+                                      continue;
+                                  }
+                                  const QVariantMap s = m_stats.value(n);
+                                  if (countPending(s) > 0)
+                                      continue;
+                                  m_unmountWhenDone.remove(n);
+                                  if (countFailed(s) > 0) {
+                                      m_remoteError.insert(n, QStringLiteral("%1 Uploads fehlgeschlagen – nicht getrennt").arg(countFailed(s)));
+                                      continue;
+                                  }
+                                  doUnmount(n, m_mountPoints.value(n));
+                              }
+                              rebuild();
+                              if (m_refreshAgain) {
+                                  m_refreshAgain = false;
+                                  refresh();
+                              }
+                          }, 10000);
+            }
+        }, 10000);
+    }, 10000);
+}
+
+QString RcloneManager::typeLabel(const QString& type)
+{
+    if (type == QLatin1String("sftp")) return QStringLiteral("SFTP");
+    if (type == QLatin1String("smb")) return QStringLiteral("SMB");
+    if (type == QLatin1String("webdav")) return QStringLiteral("WebDAV");
+    if (type == QLatin1String("ftp")) return QStringLiteral("FTP");
+    if (type == QLatin1String("onedrive")) return QStringLiteral("OneDrive");
+    if (type == QLatin1String("drive")) return QStringLiteral("Google Drive");
+    if (type == QLatin1String("dropbox")) return QStringLiteral("Dropbox");
+    return type;
+}
+
+int RcloneManager::dirtyFilesInCache(const QString& name) const
+{
+    // rclone marks files that are not uploaded yet with "Dirty": true
+    const QString dir = Paths::cacheDir() + QStringLiteral("/vfsMeta/") + name;
+    if (!QFileInfo(dir).isDir())
+        return 0;
+    int n = 0;
+    QDirIterator it(dir, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        QFile f(it.next());
+        if (f.size() > 65536 || !f.open(QIODevice::ReadOnly))
+            continue;
+        const QByteArray b = f.readAll();
+        if (b.contains("\"Dirty\": true") || b.contains("\"Dirty\":true"))
+            ++n;
+    }
+    return n;
+}
+
+void RcloneManager::rebuild()
+{
+    QVariantList list;
+    for (auto it = m_config.constBegin(); it != m_config.constEnd(); ++it) {
+        const QString name = it.key();
+        QVariantMap params = it.value().toMap();
+        const QString type = params.value(QStringLiteral("type")).toString();
+        QVariantMap e;
+        e[QStringLiteral("name")] = name;
+        e[QStringLiteral("type")] = type;
+        e[QStringLiteral("typeLabel")] = typeLabel(type);
+        e[QStringLiteral("hasPassword")] = !params.value(QStringLiteral("pass")).toString().isEmpty();
+        e[QStringLiteral("hasToken")] = !params.value(QStringLiteral("token")).toString().isEmpty();
+        for (const QString& k : kSecretKeys)
+            params.remove(k);
+        e[QStringLiteral("params")] = params;
+        e[QStringLiteral("server")] = type == QLatin1String("webdav") ? params.value(QStringLiteral("url")).toString()
+                                                                     : params.value(QStringLiteral("host")).toString();
+        e[QStringLiteral("user")] = params.value(QStringLiteral("user")).toString();
+
+        m_settings.beginGroup(QStringLiteral("remote/") + name);
+        e[QStringLiteral("subPath")] = m_settings.value(QStringLiteral("subPath")).toString();
+        e[QStringLiteral("cacheMode")] = m_settings.value(QStringLiteral("cacheMode"), QStringLiteral("writes")).toString();
+        e[QStringLiteral("readOnly")] = m_settings.value(QStringLiteral("readOnly"), false).toBool();
+        e[QStringLiteral("dirCacheTime")] = m_settings.value(QStringLiteral("dirCacheTime"), QStringLiteral("1m")).toString();
+        m_settings.endGroup();
+
+        const bool mounted = m_mountPoints.contains(name);
+        const QVariantMap s = m_stats.value(name);
+        e[QStringLiteral("mounted")] = mounted;
+        e[QStringLiteral("mountPoint")] = mounted ? m_mountPoints.value(name) : mountPointFor(name);
+        e[QStringLiteral("busy")] = m_busy.contains(name);
+        e[QStringLiteral("busyText")] = m_busy.value(name);
+        e[QStringLiteral("warmText")] = mounted ? m_warmup.value(name) : QString();
+        e[QStringLiteral("error")] = m_remoteError.value(name);
+        e[QStringLiteral("uploadsQueued")] = s.value(QStringLiteral("uploadsQueued")).toInt();
+        e[QStringLiteral("uploadsInProgress")] = s.value(QStringLiteral("uploadsInProgress")).toInt();
+        e[QStringLiteral("erroredFiles")] = countFailed(s);
+        e[QStringLiteral("waitingUnmount")] = m_unmountWhenDone.contains(name);
+        e[QStringLiteral("cachePending")] = mounted ? 0 : dirtyFilesInCache(name);
+        list << e;
+    }
+    if (list != m_remotes) {
+        m_remotes = list;
+        emit remotesChanged();
+    }
+    updatePolling();
+}
+
+void RcloneManager::setBusy(const QString& name, const QString& text)
+{
+    if (text.isEmpty())
+        m_busy.remove(name);
+    else
+        m_busy.insert(name, text);
+    rebuild();
+}
+
+QString RcloneManager::mountPointFor(const QString& name) const
+{
+    return mountBase() + QLatin1Char('/') + name;
+}
+
+QString RcloneManager::fsFor(const QString& name) const
+{
+    QString sub = m_settings.value(QStringLiteral("remote/") + name + QStringLiteral("/subPath")).toString().trimmed();
+    while (sub.startsWith(QLatin1Char('/')))
+        sub.remove(0, 1);
+    return name + QLatin1Char(':') + sub;
+}
+
+QVariantMap RcloneManager::remoteByName(const QString& name) const
+{
+    for (const QVariant& v : m_remotes) {
+        const QVariantMap m = v.toMap();
+        if (m.value(QStringLiteral("name")).toString() == name)
+            return m;
+    }
+    return QVariantMap();
+}
+
+bool RcloneManager::isValidName(const QString& name) const
+{
+    static const QRegularExpression re(QStringLiteral("^[\\p{L}\\p{N}_][\\p{L}\\p{N}_.\\-]{0,63}$"));
+    return re.match(name).hasMatch();
+}
+
+// ---------------------------------------------------------------- mounts
+
+void RcloneManager::mount(const QString& name)
+{
+    if (!m_daemonRunning || m_busy.contains(name) || m_mountPoints.contains(name) || !m_config.contains(name))
+        return;
+    const QString mp = mountPointFor(name);
+
+    // a dead mount from a crashed rclone blocks the folder
+    if (rcloneMountsInSystem().contains(mp))
+        QProcess::execute(Paths::shimDir() + QStringLiteral("/fusermount3"),
+                          { QStringLiteral("-u"), QStringLiteral("-z"), mp });
+    const bool baseExisted = QFileInfo(mountBase()).isDir();
+    if (!QDir().mkpath(mp)) {
+        m_remoteError.insert(name, QStringLiteral("Kann Ordner %1 nicht anlegen").arg(mp));
+        rebuild();
+        return;
+    }
+    if (!baseExisted)
+        // file managers (also as root) list it; the mounts bring their own modes
+        QFile::setPermissions(mountBase(), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner
+                                               | QFileDevice::ReadGroup | QFileDevice::ExeGroup
+                                               | QFileDevice::ReadOther | QFileDevice::ExeOther);
+    if (!QDir(mp).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System).isEmpty()) {
+        m_remoteError.insert(name, QStringLiteral("Ordner %1 ist nicht leer – dort wird nicht eingebunden").arg(mp));
+        rebuild();
+        return;
+    }
+
+    m_settings.beginGroup(QStringLiteral("remote/") + name);
+    const QString cacheMode = m_settings.value(QStringLiteral("cacheMode"), QStringLiteral("writes")).toString();
+    const bool readOnly = m_settings.value(QStringLiteral("readOnly"), false).toBool();
+    const QString dirCacheTime = m_settings.value(QStringLiteral("dirCacheTime"), QStringLiteral("1m")).toString();
+    m_settings.endGroup();
+
+    QVariantMap vfs;
+    vfs[QStringLiteral("CacheMode")] = cacheMode;
+    // upload right after a file is closed, not 5 s later
+    vfs[QStringLiteral("WriteBack")] = QStringLiteral("0s");
+    vfs[QStringLiteral("ReadOnly")] = readOnly;
+    // how long folder lists come from memory (a sleeping USB drive behind a
+    // router takes seconds to answer)
+    vfs[QStringLiteral("DirCacheTime")] = dirCacheTime;
+    QVariantMap mountOpt;
+    // lets File Browser's root mode see the folder too
+    mountOpt[QStringLiteral("AllowOther")] = true;
+    mountOpt[QStringLiteral("VolumeName")] = name;
+
+    QVariantMap p;
+    p[QStringLiteral("fs")] = fsFor(name);
+    p[QStringLiteral("mountPoint")] = mp;
+    p[QStringLiteral("mountType")] = QStringLiteral("mount");
+    p[QStringLiteral("vfsOpt")] = vfs;
+    p[QStringLiteral("mountOpt")] = mountOpt;
+
+    m_remoteError.remove(name);
+    setBusy(name, QStringLiteral("Verbinde …"));
+    m_rc.call(QStringLiteral("mount/mount"), p, [this, name, mp](const QVariantMap&, const QString& err) {
+        if (!err.isEmpty()) {
+            m_remoteError.insert(name, friendlyError(err));
+            QDir().rmdir(mp);
+            m_busy.remove(name);
+            refresh();
+            return;
+        }
+        m_busy.remove(name);
+        refresh();
+        warmUp(name);
+    }, 120000);
+}
+
+// Reads the main folder and the folders right below it into rclone's
+// directory cache, so a file manager does not freeze while the server (or a
+// sleeping drive) answers. Runs in the background: the mount is usable and
+// can be disconnected meanwhile (that stops the warm-up).
+void RcloneManager::warmUp(const QString& name)
+{
+    const int gen = ++m_warmGen[name];
+    const QString fs = fsFor(name);
+    m_warmup.insert(name, QStringLiteral("Lese Ordner …"));
+    rebuild();
+    m_rc.call(QStringLiteral("vfs/refresh"), { { QStringLiteral("fs"), fs } },
+              [this, name, fs, gen](const QVariantMap&, const QString& err) {
+        if (m_warmGen.value(name) != gen)
+            return;
+        if (!err.isEmpty()) {
+            stopWarmUp(name);
+            return;
+        }
+        QVariantMap opt;
+        opt[QStringLiteral("dirsOnly")] = true;
+        opt[QStringLiteral("noModTime")] = true;
+        opt[QStringLiteral("noMimeType")] = true;
+        m_rc.call(QStringLiteral("operations/list"),
+                  { { QStringLiteral("fs"), fs }, { QStringLiteral("remote"), QString() }, { QStringLiteral("opt"), opt } },
+                  [this, name, fs, gen](const QVariantMap& r, const QString& err) {
+            if (m_warmGen.value(name) != gen)
+                return;
+            QStringList dirs;
+            if (err.isEmpty()) {
+                for (const QVariant& v : r.value(QStringLiteral("list")).toList()) {
+                    const QString path = v.toMap().value(QStringLiteral("Path")).toString();
+                    if (!path.isEmpty() && dirs.size() < 50)
+                        dirs << path;
+                }
+            }
+            warmStep(name, fs, dirs, 0, gen);
+        }, 300000);
+    }, 300000);
+}
+
+void RcloneManager::warmStep(const QString& name, const QString& fs, const QStringList& dirs, int i, int gen)
+{
+    if (m_warmGen.value(name) != gen)
+        return;
+    if (i >= dirs.size()) {
+        stopWarmUp(name);
+        return;
+    }
+    m_warmup.insert(name, QStringLiteral("Lese Ordner %1/%2 …").arg(i + 1).arg(dirs.size()));
+    rebuild();
+    m_rc.call(QStringLiteral("vfs/refresh"), { { QStringLiteral("fs"), fs }, { QStringLiteral("dir"), dirs.at(i) } },
+              [this, name, fs, dirs, i, gen](const QVariantMap&, const QString&) {
+        warmStep(name, fs, dirs, i + 1, gen);
+    }, 300000);
+}
+
+void RcloneManager::stopWarmUp(const QString& name)
+{
+    ++m_warmGen[name];
+    if (m_warmup.remove(name))
+        rebuild();
+}
+
+void RcloneManager::unmount(const QString& name, bool force)
+{
+    if (!m_mountPoints.contains(name) || m_busy.contains(name))
+        return;
+    const QString mp = m_mountPoints.value(name);
+    if (force) {
+        m_unmountWhenDone.remove(name);
+        doUnmount(name, mp);
+        return;
+    }
+    // ask rclone right now, the last poll may be old
+    m_rc.call(QStringLiteral("vfs/stats"), { { QStringLiteral("fs"), m_mountFs.value(name) } },
+              [this, name, mp](const QVariantMap& r, const QString& err) {
+                  const QVariantMap s = r.value(QStringLiteral("diskCache")).toMap();
+                  if (err.isEmpty() && countPending(s) + countFailed(s) > 0) {
+                      emit unmountBlocked(name, countPending(s), countFailed(s));
+                      return;
+                  }
+                  doUnmount(name, mp);
+              }, 10000);
+}
+
+void RcloneManager::doUnmount(const QString& name, const QString& mountPoint)
+{
+    stopWarmUp(name);
+    m_remoteError.remove(name);
+    setBusy(name, QStringLiteral("Trenne …"));
+    m_rc.call(QStringLiteral("mount/unmount"), { { QStringLiteral("mountPoint"), mountPoint } },
+              [this, name, mountPoint](const QVariantMap&, const QString& err) {
+                  if (!err.isEmpty()) {
+                      m_remoteError.insert(name, err.contains(QStringLiteral("busy"), Qt::CaseInsensitive)
+                                                     ? QStringLiteral("Ordner wird noch benutzt (z. B. in einer App geöffnet)")
+                                                     : err);
+                  } else {
+                      QDir().rmdir(mountPoint);
+                  }
+                  m_busy.remove(name);
+                  refresh();
+              }, 60000);
+}
+
+void RcloneManager::unmountWhenDone(const QString& name)
+{
+    if (!m_mountPoints.contains(name))
+        return;
+    m_unmountWhenDone.insert(name);
+    m_remoteError.remove(name);
+    rebuild();
+    refresh();
+}
+
+void RcloneManager::cancelUnmountWhenDone(const QString& name)
+{
+    m_unmountWhenDone.remove(name);
+    rebuild();
+}
+
+// ---------------------------------------------------------------- config
+
+void RcloneManager::saveRemote(bool isNew, const QString& name, const QString& type,
+                               const QVariantMap& params, const QVariantMap& appOpts)
+{
+    if (!m_daemonRunning) {
+        setError(QStringLiteral("rclone-Dienst läuft nicht"));
+        return;
+    }
+    if (m_configState != QLatin1String("encrypted")) {
+        setError(m_configState == QLatin1String("pending")
+                     ? QStringLiteral("Die Zugangsdaten werden verschlüsselt, sobald keine Verbindung mehr eingebunden ist. Erst danach lassen sich Verbindungen speichern.")
+                     : QStringLiteral("Zugangsdaten können nicht verschlüsselt werden – Speichern ist gesperrt."));
+        return;
+    }
+    if (!isValidName(name)) {
+        setError(QStringLiteral("Ungültiger Name: nur Buchstaben, Ziffern, _ . -"));
+        return;
+    }
+    if (isNew && m_config.contains(name)) {
+        setError(QStringLiteral("Es gibt schon eine Verbindung „%1“").arg(name));
+        return;
+    }
+
+    QVariantMap clean;
+    for (auto it = params.constBegin(); it != params.constEnd(); ++it) {
+        const QString v = it.value().toString();
+        // empty: keep the stored value (passwords) or rclone's default
+        if (v.isEmpty())
+            continue;
+        clean.insert(it.key(), v);
+    }
+
+    m_settings.beginGroup(QStringLiteral("remote/") + name);
+    m_settings.setValue(QStringLiteral("subPath"), appOpts.value(QStringLiteral("subPath")).toString().trimmed());
+    m_settings.setValue(QStringLiteral("cacheMode"), appOpts.value(QStringLiteral("cacheMode"), QStringLiteral("writes")).toString());
+    m_settings.setValue(QStringLiteral("readOnly"), appOpts.value(QStringLiteral("readOnly")).toBool());
+    m_settings.setValue(QStringLiteral("dirCacheTime"), appOpts.value(QStringLiteral("dirCacheTime"), QStringLiteral("1m")).toString());
+    m_settings.endGroup();
+    m_settings.sync();
+
+    QVariantMap opt;
+    opt[QStringLiteral("obscure")] = true;
+    opt[QStringLiteral("nonInteractive")] = true;
+    QVariantMap p;
+    p[QStringLiteral("name")] = name;
+    p[QStringLiteral("parameters")] = clean;
+    p[QStringLiteral("opt")] = opt;
+    if (isNew)
+        p[QStringLiteral("type")] = type;
+
+    clearError();
+    setBusy(name, QStringLiteral("Speichere …"));
+    m_rc.call(isNew ? QStringLiteral("config/create") : QStringLiteral("config/update"), p,
+              [this, name](const QVariantMap& resp, const QString& err) {
+                  if (!err.isEmpty())
+                      finishSave(name, err);
+                  else
+                      continueConfig(name, resp, 0);
+              }, 60000);
+}
+
+void RcloneManager::continueConfig(const QString& name, const QVariantMap& resp, int round)
+{
+    // backends like OneDrive ask follow-up questions (which drive?): take the defaults
+    const QString state = resp.value(QStringLiteral("State")).toString();
+    const QString error = resp.value(QStringLiteral("Error")).toString();
+    if (state.isEmpty()) {
+        finishSave(name, error);
+        return;
+    }
+    const QVariantMap option = resp.value(QStringLiteral("Option")).toMap();
+    const QString optName = option.value(QStringLiteral("Name")).toString();
+    QString result;
+    if (optName == QLatin1String("config_refresh_token")) {
+        // the token came from our own login: never start another browser login
+        result = QStringLiteral("false");
+    } else {
+        const QVariant def = option.value(QStringLiteral("Default"));
+        result = def.type() == QVariant::Bool ? (def.toBool() ? QStringLiteral("true") : QStringLiteral("false")) : def.toString();
+        if (result.isEmpty()) {
+            const QVariantList ex = option.value(QStringLiteral("Examples")).toList();
+            if (!ex.isEmpty())
+                result = ex.first().toMap().value(QStringLiteral("Value")).toString();
+        }
+    }
+    if (round >= 10 || (result.isEmpty() && option.value(QStringLiteral("Required")).toBool())) {
+        finishSave(name, QStringLiteral("Die Einrichtung fragt nach „%1“, das kann die App nicht beantworten%2")
+                             .arg(optName, error.isEmpty() ? QString() : QStringLiteral(": ") + error));
+        return;
+    }
+    QVariantMap opt;
+    opt[QStringLiteral("continue")] = true;
+    opt[QStringLiteral("nonInteractive")] = true;
+    opt[QStringLiteral("obscure")] = true;
+    opt[QStringLiteral("state")] = state;
+    opt[QStringLiteral("result")] = result;
+    QVariantMap p;
+    p[QStringLiteral("name")] = name;
+    p[QStringLiteral("parameters")] = QVariantMap();
+    p[QStringLiteral("opt")] = opt;
+    m_rc.call(QStringLiteral("config/update"), p, [this, name, round](const QVariantMap& r, const QString& err) {
+        if (!err.isEmpty())
+            finishSave(name, err);
+        else
+            continueConfig(name, r, round + 1);
+    }, 60000);
+}
+
+void RcloneManager::finishSave(const QString& name, const QString& error)
+{
+    m_busy.remove(name);
+    if (!error.isEmpty()) {
+        setError(QStringLiteral("%1: %2").arg(name, friendlyError(error)));
+    } else {
+        if (m_mountPoints.contains(name))
+            m_remoteError.insert(name, QStringLiteral("Änderungen gelten nach erneutem Einbinden"));
+        emit remoteSaved(name);
+    }
+    refresh();
+}
+
+void RcloneManager::deleteRemote(const QString& name)
+{
+    if (m_mountPoints.contains(name)) {
+        setError(QStringLiteral("„%1“ ist eingebunden – erst trennen").arg(name));
+        return;
+    }
+    const int dirty = dirtyFilesInCache(name);
+    if (dirty > 0) {
+        setError(QStringLiteral("„%1“: %2 Dateien sind noch nicht hochgeladen. Erst einbinden und warten, bis sie hochgeladen sind.")
+                     .arg(name).arg(dirty));
+        return;
+    }
+    m_rc.call(QStringLiteral("config/delete"), { { QStringLiteral("name"), name } },
+              [this, name](const QVariantMap&, const QString& err) {
+                  if (!err.isEmpty()) {
+                      setError(QStringLiteral("%1: %2").arg(name, err));
+                  } else {
+                      m_settings.remove(QStringLiteral("remote/") + name);
+                      m_remoteError.remove(name);
+                      // only clean cache files are left (checked above)
+                      QDir(Paths::cacheDir() + QStringLiteral("/vfs/") + name).removeRecursively();
+                      QDir(Paths::cacheDir() + QStringLiteral("/vfsMeta/") + name).removeRecursively();
+                  }
+                  refresh();
+              });
+}
+
+void RcloneManager::testRemote(const QString& name)
+{
+    QVariantMap opt;
+    opt[QStringLiteral("noModTime")] = true;
+    opt[QStringLiteral("noMimeType")] = true;
+    QVariantMap p;
+    p[QStringLiteral("fs")] = fsFor(name);
+    p[QStringLiteral("remote")] = QString();
+    p[QStringLiteral("opt")] = opt;
+    m_rc.call(QStringLiteral("operations/list"), p, [this, name](const QVariantMap& r, const QString& err) {
+        if (!err.isEmpty())
+            emit testFinished(name, false, friendlyError(err));
+        else
+            emit testFinished(name, true, QStringLiteral("Verbindung in Ordnung – %1 Einträge im Hauptordner")
+                                              .arg(r.value(QStringLiteral("list")).toList().size()));
+    }, 90000);
+}
+
+void RcloneManager::queryAbout(const QString& name)
+{
+    m_rc.call(QStringLiteral("operations/about"), { { QStringLiteral("fs"), fsFor(name) } },
+              [this, name](const QVariantMap& r, const QString& err) {
+                  if (!err.isEmpty() || r.isEmpty()) {
+                      emit aboutResult(name, false, 0, 0, 0, err);
+                      return;
+                  }
+                  const double total = r.value(QStringLiteral("total"), -1).toDouble();
+                  const double used = r.value(QStringLiteral("used"), -1).toDouble();
+                  const double free = r.value(QStringLiteral("free"), -1).toDouble();
+                  emit aboutResult(name, true, total, used, free, QString());
+              }, 60000);
+}
+
+// ---------------------------------------------------------------- OAuth
+
+void RcloneManager::startAuthorize(const QString& type)
+{
+    cancelAuthorize();
+    if (!installed())
+        return;
+    m_authOutput.clear();
+    QProcess* p = new QProcess(this);
+    m_authProc = p;
+    p->setProcessChannelMode(QProcess::MergedChannels);
+    connect(p, &QProcess::readyRead, this, [this, p]() {
+        const bool hadUrl = m_authOutput.contains(QStringLiteral("following link:"));
+        m_authOutput += QString::fromUtf8(p->readAll());
+        if (!hadUrl) {
+            const QRegularExpressionMatch m = QRegularExpression(QStringLiteral("following link:\\s*(\\S+)")).match(m_authOutput);
+            if (m.hasMatch())
+                emit authUrl(m.captured(1));
+        }
+    });
+    connect(p, static_cast<void (QProcess::*)(int, QProcess::ExitStatus)>(&QProcess::finished), this,
+            [this, p](int code, QProcess::ExitStatus st) {
+                m_authOutput += QString::fromUtf8(p->readAll());
+                p->deleteLater();
+                if (m_authProc == p) {
+                    m_authProc = nullptr;
+                    emit authorizingChanged();
+                } else {
+                    return; // cancelled
+                }
+                const int a = m_authOutput.indexOf(QStringLiteral("--->"));
+                const int b = m_authOutput.indexOf(QStringLiteral("<---End paste"));
+                if (st == QProcess::NormalExit && code == 0 && a >= 0 && b > a) {
+                    emit authToken(m_authOutput.mid(a + 4, b - a - 4).trimmed());
+                } else {
+                    QString last = m_authOutput.trimmed().section(QLatin1Char('\n'), -1);
+                    emit authFailed(last.isEmpty() ? QStringLiteral("Anmeldung fehlgeschlagen") : last);
+                }
+            });
+    p->start(Paths::rcloneBin(), { QStringLiteral("authorize"), type, QStringLiteral("--auth-no-open-browser"),
+                                   QStringLiteral("--config"), QStringLiteral("/dev/null") });
+    emit authorizingChanged();
+}
+
+void RcloneManager::cancelAuthorize()
+{
+    if (!m_authProc)
+        return;
+    QProcess* p = m_authProc;
+    m_authProc = nullptr;
+    p->kill();
+    emit authorizingChanged();
+}

@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+X-Nemo-Application-Type=silica-qt5
+Icon=harbour-fernablage
+Exec=harbour-fernablage
+Name=Fernablage
+Comment=Mount network and cloud storage (rclone)
+Comment[de]=Netz- und Cloudspeicher einbinden (rclone)
+
+[X-Sailjail]
+OrganizationName=io.github.trullof
+ApplicationName=harbour-fernablage
+# FUSE mounts, systemctl --user and the rclone binary need the full session
+Sandboxing=Disabled
