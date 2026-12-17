@@ -1,6 +1,6 @@
 Name:       harbour-fernablage
 Summary:    Mount network and cloud storage with rclone
-Version:    0.1.2
+Version:    0.1.4
 Release:    1
 Group:      Qt/Qt
 License:    MIT

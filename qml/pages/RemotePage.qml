@@ -20,6 +20,7 @@ Page {
 
     // deleted meanwhile
     onRChanged: if (!r && status === PageStatus.Active) pageStack.pop()
+    onStatusChanged: if (!r && status === PageStatus.Active) pageStack.pop()
 
     Connections {
         target: Rclone
@@ -49,12 +50,7 @@ Page {
             MenuItem {
                 text: "Löschen"
                 enabled: !!page.r && !page.r.mounted && page.r.cachePending === 0
-                onClicked: {
-                    var n = page.name
-                    Remorse.popupAction(page, "Lösche " + n, function() {
-                        Rclone.deleteRemote(n)
-                    })
-                }
+                onClicked: pageStack.push(Qt.resolvedUrl("DeleteDialog.qml"), { name: page.name })
             }
             MenuItem {
                 text: "Bearbeiten"

@@ -159,6 +159,7 @@ private:
     QHash<QString, QString> m_busy;         // name -> what is going on
     QHash<QString, QString> m_remoteError;  // name -> last error
     QSet<QString> m_unmountWhenDone;
+    QSet<QString> m_triedDrives;            // OneDrive drive ids tried in the current setup
     QHash<QString, QString> m_warmup;       // name -> progress text while folders are read ahead
     QHash<QString, int> m_warmGen;          // name -> generation, so a stale warm-up stops
     QVariantList m_remotes;

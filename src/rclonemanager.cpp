@@ -969,6 +969,7 @@ void RcloneManager::saveRemote(bool isNew, const QString& name, const QString& t
         p[QStringLiteral("type")] = type;
 
     clearError();
+    m_triedDrives.clear();
     setBusy(name, QStringLiteral("Speichere …"));
     m_rc.call(isNew ? QStringLiteral("config/create") : QStringLiteral("config/update"), p,
               [this, name](const QVariantMap& resp, const QString& err) {
@@ -994,6 +995,38 @@ void RcloneManager::continueConfig(const QString& name, const QVariantMap& resp,
     if (optName == QLatin1String("config_refresh_token")) {
         // the token came from our own login: never start another browser login
         result = QStringLiteral("false");
+    } else if (optName == QLatin1String("config_driveid")) {
+        // A personal Microsoft account lists hidden system drives too
+        // ("ODCMetadataArchive", "Bundles_…", GUIDs), and rclone's default is
+        // often one of them, which fails with "ObjectHandle is Invalid".
+        // Prefer the drive named "OneDrive"; after a failure rclone asks
+        // again, then try the next drive.
+        const QVariantList ex = option.value(QStringLiteral("Examples")).toList();
+        QStringList preferred, others;
+        for (const QVariant& v : ex) {
+            const QVariantMap m = v.toMap();
+            const QString id = m.value(QStringLiteral("Value")).toString();
+            const QString help = m.value(QStringLiteral("Help")).toString();
+            if (id.isEmpty())
+                continue;
+            if (help.startsWith(QStringLiteral("OneDrive ")) || help == QLatin1String("OneDrive")
+                || help.startsWith(QStringLiteral("Documents")) || help.startsWith(QStringLiteral("Dokumente")))
+                preferred << id;
+            else
+                others << id;
+        }
+        for (const QString& id : preferred + others) {
+            if (!m_triedDrives.contains(id)) {
+                result = id;
+                m_triedDrives.insert(id);
+                break;
+            }
+        }
+        if (result.isEmpty()) {
+            finishSave(name, QStringLiteral("Keines der OneDrive-Laufwerke ließ sich öffnen%1")
+                                 .arg(error.isEmpty() ? QString() : QStringLiteral(": ") + error));
+            return;
+        }
     } else {
         const QVariant def = option.value(QStringLiteral("Default"));
         result = def.type() == QVariant::Bool ? (def.toBool() ? QStringLiteral("true") : QStringLiteral("false")) : def.toString();
@@ -1003,7 +1036,7 @@ void RcloneManager::continueConfig(const QString& name, const QVariantMap& resp,
                 result = ex.first().toMap().value(QStringLiteral("Value")).toString();
         }
     }
-    if (round >= 10 || (result.isEmpty() && option.value(QStringLiteral("Required")).toBool())) {
+    if (round >= 40 || (result.isEmpty() && option.value(QStringLiteral("Required")).toBool())) {
         finishSave(name, QStringLiteral("Die Einrichtung fragt nach „%1“, das kann die App nicht beantworten%2")
                              .arg(optName, error.isEmpty() ? QString() : QStringLiteral(": ") + error));
         return;

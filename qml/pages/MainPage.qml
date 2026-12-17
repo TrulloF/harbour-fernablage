@@ -9,8 +9,34 @@ Page {
         Rclone.unmount(name, false)
     }
 
+    // The list is updated in place: replacing the whole model on every status
+    // change recreated the delegates and closed open context menus.
+    ListModel { id: remoteModel }
+
+    function syncModel() {
+        var list = Rclone.remotes
+        var i, j
+        for (i = remoteModel.count - 1; i >= 0; i--) {
+            var found = false
+            for (j = 0; j < list.length; j++)
+                if (list[j].name === remoteModel.get(i).name) { found = true; break }
+            if (!found) remoteModel.remove(i)
+        }
+        for (i = 0; i < list.length; i++) {
+            var js = JSON.stringify(list[i])
+            if (i < remoteModel.count && remoteModel.get(i).name === list[i].name) {
+                if (remoteModel.get(i).json !== js) remoteModel.setProperty(i, "json", js)
+            } else {
+                remoteModel.insert(i, { "name": list[i].name, "json": js })
+            }
+        }
+    }
+
+    Component.onCompleted: syncModel()
+
     Connections {
         target: Rclone
+        onRemotesChanged: page.syncModel()
         onUnmountBlocked: pageStack.push(Qt.resolvedUrl("UnmountPage.qml"),
                                          { name: name, pending: pending, failed: failed })
     }
@@ -18,7 +44,7 @@ Page {
     SilicaListView {
         id: list
         anchors.fill: parent
-        model: Rclone.remotes
+        model: remoteModel
 
         PullDownMenu {
             MenuItem {
@@ -151,7 +177,7 @@ Page {
 
         delegate: ListItem {
             id: item
-            property var r: modelData
+            property var r: JSON.parse(model.json)
             contentHeight: Math.max(Theme.itemSizeLarge, col.height + 2*Theme.paddingMedium)
 
             menu: Component {
@@ -173,10 +199,7 @@ Page {
                     MenuItem {
                         text: "Löschen"
                         enabled: !item.r.mounted && item.r.cachePending === 0
-                        onClicked: {
-                            var n = item.r.name
-                            item.remorseAction("Lösche " + n, function() { Rclone.deleteRemote(n) })
-                        }
+                        onClicked: pageStack.push(Qt.resolvedUrl("DeleteDialog.qml"), { name: item.r.name })
                     }
                 }
             }
