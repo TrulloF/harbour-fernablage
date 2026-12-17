@@ -73,6 +73,41 @@ void actionLog(const QString& msg)
         f.write((QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss ")) + msg + QLatin1Char('\n')).toUtf8());
 }
 
+// Programs of this user with a file, folder or library open below mp
+QStringList processesUsing(const QString& mp)
+{
+    QStringList apps;
+    const QString prefix = mp + QLatin1Char('/');
+    auto inside = [&](const QString& t) { return t == mp || t.startsWith(prefix); };
+    const QStringList pids = QDir(QStringLiteral("/proc")).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+    for (const QString& pid : pids) {
+        bool ok = false;
+        pid.toInt(&ok);
+        if (!ok)
+            continue;
+        const QString base = QStringLiteral("/proc/") + pid;
+        bool hit = inside(QFile::symLinkTarget(base + QStringLiteral("/cwd")));
+        if (!hit) {
+            const QStringList fds = QDir(base + QStringLiteral("/fd")).entryList(QDir::Files | QDir::System);
+            for (const QString& fd : fds) {
+                if (inside(QFile::symLinkTarget(base + QStringLiteral("/fd/") + fd))) {
+                    hit = true;
+                    break;
+                }
+            }
+        }
+        if (!hit)
+            continue;
+        QFile cl(base + QStringLiteral("/cmdline"));
+        if (cl.open(QIODevice::ReadOnly)) {
+            const QString exe = QFileInfo(QString::fromLocal8Bit(cl.readAll().split('\0').value(0))).fileName();
+            if (!exe.isEmpty() && !apps.contains(exe))
+                apps << exe;
+        }
+    }
+    return apps;
+}
+
 // fuse.rclone mount points from /proc/mounts (spaces come escaped as \040)
 QStringList rcloneMountsInSystem()
 {
@@ -1210,10 +1245,31 @@ void RcloneManager::doUnmount(const QString& name, const QString& mountPoint)
     actionLog(QStringLiteral("unmount %1 (by the user)").arg(name));
     m_rc.call(QStringLiteral("mount/unmount"), { { QStringLiteral("mountPoint"), mountPoint } },
               [this, name, mountPoint](const QVariantMap&, const QString& err) {
-                  if (!err.isEmpty()) {
-                      m_remoteError.insert(name, err.contains(QStringLiteral("busy"), Qt::CaseInsensitive)
-                                                     ? QStringLiteral("Ordner wird noch benutzt (z. B. in einer App geöffnet)")
-                                                     : err);
+                  if (!err.isEmpty() && err.contains(QStringLiteral("busy"), Qt::CaseInsensitive)) {
+                      const QStringList apps = processesUsing(mountPoint);
+                      if (!apps.isEmpty()) {
+                          m_remoteError.insert(name, QStringLiteral("Ordner wird noch benutzt von: %1").arg(apps.join(QStringLiteral(", "))));
+                      } else {
+                          // No process of ours uses it: a copy of the mount in
+                          // another mount namespace does (Android App Support or a
+                          // sandboxed app that started after the mount; all mounts
+                          // on the J2 are shared). A lazy unmount detaches it
+                          // everywhere; rclone notices and drops the mount.
+                          actionLog(QStringLiteral("unmount %1: busy without a user process, lazy unmount").arg(name));
+                          QProcess::execute(Paths::shimDir() + QStringLiteral("/fusermount3"),
+                                            { QStringLiteral("-u"), QStringLiteral("-z"), mountPoint });
+                          if (rcloneMountsInSystem().contains(mountPoint)) {
+                              m_remoteError.insert(name, QStringLiteral("Ordner wird noch benutzt"));
+                          } else {
+                              QDir().rmdir(mountPoint);
+                              // give rclone a moment to see the end of the mount
+                              m_busy.remove(name);
+                              QTimer::singleShot(1500, this, &RcloneManager::refresh);
+                              return;
+                          }
+                      }
+                  } else if (!err.isEmpty()) {
+                      m_remoteError.insert(name, err);
                   } else {
                       QDir().rmdir(mountPoint);
                   }
