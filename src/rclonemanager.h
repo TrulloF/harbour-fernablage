@@ -35,6 +35,7 @@ class RcloneManager : public QObject
     // "" (not known yet), "encrypted", "locked" (key not readable),
     // "pending" (plain, encrypted once nothing is mounted), "unavailable" (no Secrets)
     Q_PROPERTY(QString configState READ configState NOTIFY configStateChanged)
+    Q_PROPERTY(int autoMountCount READ autoMountCount NOTIFY remotesChanged)
 
 public:
     explicit RcloneManager(RcloneInstaller* installer, QObject* parent = nullptr);
@@ -54,6 +55,11 @@ public:
     void setActive(bool a);
     bool authorizing() const { return m_authProc != nullptr; }
     QString configState() const { return m_configState; }
+    int autoMountCount() const;
+
+    // headless run at login (FERNABLAGE_AUTOMOUNT=1): wait for the first unlock, mount the
+    // remotes marked autoMount, then emit autoMountFinished()
+    void runAutoMount();
 
     Q_INVOKABLE void startDaemon();
     Q_INVOKABLE void refresh();
@@ -68,6 +74,8 @@ public:
     // unmount as soon as the uploads of this remote are done
     Q_INVOKABLE void unmountWhenDone(const QString& name);
     Q_INVOKABLE void cancelUnmountWhenDone(const QString& name);
+    // mount this remote after login (enables/disables the automount unit)
+    Q_INVOKABLE void setAutoMount(const QString& name, bool on);
 
     Q_INVOKABLE QString mountPointFor(const QString& name) const;
     Q_INVOKABLE QVariantMap remoteByName(const QString& name) const;
@@ -98,6 +106,7 @@ signals:
     void activeChanged();
     void authorizingChanged();
     void configStateChanged();
+    void autoMountFinished();
 
     void unmountBlocked(const QString& name, int pending, int failed);
     void testFinished(const QString& name, bool ok, const QString& message);
@@ -109,6 +118,11 @@ signals:
 
 private:
     void onDaemonUp();
+    void waitUnlockThenPrepare();
+    // 1 unlocked, 0 locked, -1 lock service not reachable (yet)
+    int deviceLockState() const;
+    void autoMountStep();
+    void updateAutostartUnit();
     void prepareConfig();
     void encryptConfig(const QString& key);
     void setConfigState(const QString& s);
@@ -167,6 +181,22 @@ private:
     SecretStore m_secrets;
     QString m_configState;
     bool m_encryptTried = false;
+
+    // headless automount
+    bool m_autoMount = false;
+    bool m_autoRetryScheduled = false;
+    bool m_autoDone = false;
+    int m_autoRound = 0;
+    int m_unlockPolls = 0;
+    int m_keyTries = 0;
+    bool m_loggedMounts = false;
+    bool m_toldAppSupport = false;
+    qint64 m_appSupportUpAt = 0;
+    qint64 m_watchEnd = 0;
+    int m_remounts = 0;
+    bool appSupportStarting();
+    QString who() const;
+    QSet<QString> m_autoTried;
 
     QPointer<QProcess> m_authProc;
     QString m_authOutput;

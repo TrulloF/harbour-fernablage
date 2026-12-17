@@ -1,0 +1,18 @@
+[Unit]
+Description=Fernablage: mount the chosen connections after login
+# enabled by the app (systemctl --user enable) while a connection has
+# "Beim Start einbinden" switched on
+
+[Service]
+Type=simple
+# waits for the first unlock (Sailfish Secrets), mounts, then exits;
+# the mounts stay in harbour-fernablage-rclone.service
+# Sailfish Secrets hands the config key only to the same command line as the
+# app itself, so no arguments: the mode comes from the environment. Started
+# directly, without a display (at boot the boosters are not ready yet).
+Environment=FERNABLAGE_AUTOMOUNT=1
+ExecStart=/usr/bin/harbour-fernablage
+UMask=0077
+
+[Install]
+WantedBy=user-session.target

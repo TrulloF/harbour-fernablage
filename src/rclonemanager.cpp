@@ -2,7 +2,14 @@
 #include "paths.h"
 #include "rcloneinstaller.h"
 
+#include <sys/stat.h>
+#include <errno.h>
+
+#include <QDBusConnection>
+#include <QDBusInterface>
+#include <QDBusReply>
 #include <QDateTime>
+#include <QEventLoop>
 #include <QDir>
 #include <QProcessEnvironment>
 #include <QDirIterator>
@@ -45,6 +52,26 @@ QString randomHex(int bytes)
 
 int countPending(const QVariantMap& s) { return s.value(QStringLiteral("uploadsQueued")).toInt() + s.value(QStringLiteral("uploadsInProgress")).toInt(); }
 int countFailed(const QVariantMap& s) { return s.value(QStringLiteral("erroredFiles")).toInt(); }
+
+// A fuse mount whose rclone is gone answers every access with ENOTCONN
+// ("Transport endpoint is not connected"). A working mount is never dead.
+bool isDeadMount(const QString& mp)
+{
+    struct stat st;
+    return ::stat(QFile::encodeName(mp).constData(), &st) != 0 && errno == ENOTCONN;
+}
+
+// What the app removed or stopped, and why: kept so that a lost mount can be
+// explained afterwards (the journal is not readable for the user)
+void actionLog(const QString& msg)
+{
+    const QString path = Paths::dataDir() + QStringLiteral("/fernablage.log");
+    if (QFileInfo(path).size() > 64 * 1024)
+        QFile::remove(path);
+    QFile f(path);
+    if (f.open(QIODevice::Append))
+        f.write((QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss ")) + msg + QLatin1Char('\n')).toUtf8());
+}
 
 // fuse.rclone mount points from /proc/mounts (spaces come escaped as \040)
 QStringList rcloneMountsInSystem()
@@ -103,6 +130,7 @@ void RcloneManager::onInstalled(bool ok, const QString&, const QString&)
         // load the new binary
         setDaemonRunning(false);
         setStarting(true);
+        actionLog(QStringLiteral("%1: rclone service restarted (%2)").arg(who(), QLatin1String(Q_FUNC_INFO)));
         runSystemctl({ QStringLiteral("--user"), QStringLiteral("restart"), Paths::unitName() },
                      [this](int) { waitForDaemon(30, true); });
     } else if (!m_daemonRunning) {
@@ -171,6 +199,7 @@ void RcloneManager::setDaemonRunning(bool r)
     if (r == m_daemonRunning)
         return;
     m_daemonRunning = r;
+    actionLog(QStringLiteral("%1: rclone service %2").arg(who(), r ? QStringLiteral("reachable") : QStringLiteral("not reachable")));
     emit daemonRunningChanged();
     updatePolling();
 }
@@ -285,10 +314,16 @@ void RcloneManager::runSystemctl(const QStringList& args, std::function<void(int
     p->start(QStringLiteral("systemctl"), args);
 }
 
+QString RcloneManager::who() const
+{
+    return m_autoMount ? QStringLiteral("automount") : QStringLiteral("app");
+}
+
 void RcloneManager::startDaemon()
 {
     if (!installed() || m_starting)
         return;
+    actionLog(QStringLiteral("%1: starting").arg(who()));
     if (!ensureEnvFile(false))
         return;
     ensureShim();
@@ -337,6 +372,7 @@ void RcloneManager::waitForDaemon(int triesLeft, bool retried)
         if (!retried) {
             // maybe the port is taken: pick a new one and restart
             ensureEnvFile(true);
+            actionLog(QStringLiteral("%1: rclone service restarted (%2)").arg(who(), QLatin1String(Q_FUNC_INFO)));
             runSystemctl({ QStringLiteral("--user"), QStringLiteral("restart"), Paths::unitName() },
                          [this](int) { waitForDaemon(30, true); });
             return;
@@ -351,16 +387,36 @@ void RcloneManager::cleanupStaleMounts(const QSet<QString>& liveMountPoints)
     // left behind when rclone died: "Transport endpoint is not connected"
     const QString base = mountBase() + QLatin1Char('/');
     for (const QString& mp : rcloneMountsInSystem()) {
-        if (mp.startsWith(base) && !liveMountPoints.contains(mp))
+        // only mounts that are really dead: a working one may belong to the
+        // automount run, or rcd's answer may simply be incomplete (2026-12-17
+        // a live mount was removed here right after boot)
+        if (mp.startsWith(base) && !liveMountPoints.contains(mp) && isDeadMount(mp)) {
+            actionLog(QStringLiteral("removed dead mount %1").arg(mp));
             QProcess::execute(Paths::shimDir() + QStringLiteral("/fusermount3"),
                               { QStringLiteral("-u"), QStringLiteral("-z"), mp });
+        }
     }
 }
 
 void RcloneManager::shutdown()
 {
     cancelAuthorize();
-    if (m_daemonRunning && mountedCount() == 0)
+    if (!m_daemonRunning || mountedCount() > 0)
+        return;
+    // Our own list can be old: the automount run (or a second app instance)
+    // may have mounted something meanwhile. Ask rcd itself and stop it only
+    // when it confirms that nothing is mounted.
+    QEventLoop loop;
+    bool idle = false;
+    m_rc.call(QStringLiteral("mount/listmounts"), QVariantMap(), [&loop, &idle](const QVariantMap& r, const QString& err) {
+        idle = err.isEmpty() && r.contains(QStringLiteral("mountPoints"))
+            && r.value(QStringLiteral("mountPoints")).toList().isEmpty();
+        loop.quit();
+    }, 3000);
+    loop.exec();
+    if (idle)
+        actionLog(QStringLiteral("app closed with nothing mounted: rclone service stopped"));
+    if (idle)
         QProcess::execute(QStringLiteral("systemctl"), { QStringLiteral("--user"), QStringLiteral("stop"), Paths::unitName() });
 }
 
@@ -395,6 +451,7 @@ void RcloneManager::setConfigState(const QString& st)
     if (st == m_configState)
         return;
     m_configState = st;
+    actionLog(QStringLiteral("%1: credentials %2").arg(who(), st.isEmpty() ? QStringLiteral("-") : st));
     emit configStateChanged();
 }
 
@@ -408,6 +465,37 @@ void RcloneManager::onDaemonUp()
 {
     setStarting(false);
     setDaemonRunning(true);
+    waitUnlockThenPrepare();
+}
+
+int RcloneManager::deviceLockState() const
+{
+    QDBusInterface lock(QStringLiteral("org.nemomobile.devicelock"), QStringLiteral("/devicelock"),
+                        QStringLiteral("org.nemomobile.lipstick.devicelock"), QDBusConnection::systemBus());
+    const QDBusReply<int> state = lock.call(QStringLiteral("state"));
+    if (!state.isValid())
+        return -1;
+    return state.value() == 0 ? 1 : 0;
+}
+
+void RcloneManager::waitUnlockThenPrepare()
+{
+    // At boot the Secrets collection (and so the config key) opens only with
+    // the first unlock; asking earlier could also pop up an authentication prompt.
+    if (m_autoMount) {
+        const int st = deviceLockState();
+        // not reachable at all: early in the boot; give it 2 minutes, then go on
+        const bool wait = st == 0 || (st < 0 && m_unlockPolls < 24);
+        if (wait) {
+            if (m_unlockPolls == 0)
+                qInfo("fernablage automount: waiting for the first unlock");
+            ++m_unlockPolls;
+            QTimer::singleShot(5000, this, &RcloneManager::waitUnlockThenPrepare);
+            return;
+        }
+    }
+    if (m_autoMount)
+        qInfo("fernablage automount: rclone service up, reading the key");
     prepareConfig();
 }
 
@@ -416,7 +504,17 @@ void RcloneManager::onDaemonUp()
 void RcloneManager::prepareConfig()
 {
     QString key = m_secrets.load(kKeyName);
+    if (m_autoMount)
+        qInfo("fernablage automount: key %s%s", key.isEmpty() ? "not readable: " : "read",
+              key.isEmpty() ? qPrintable(m_secrets.lastError()) : "");
     if (configIsEncrypted()) {
+        if (key.isEmpty() && m_autoMount && m_keyTries < 60) {
+            // right after boot the Secrets daemon may not be ready, or the
+            // confirmation is still open: try again for 10 minutes
+            ++m_keyTries;
+            QTimer::singleShot(10000, this, &RcloneManager::prepareConfig);
+            return;
+        }
         if (key.isEmpty()) {
             setConfigState(QStringLiteral("locked"));
             setError(QStringLiteral("Der Schlüssel für die Zugangsdaten ist in Sailfish Secrets nicht lesbar (%1).")
@@ -472,6 +570,7 @@ void RcloneManager::encryptConfig(const QString& key)
     m_encryptTried = true;
     setDaemonRunning(false);
     setStarting(true);
+    actionLog(QStringLiteral("%1: rclone service stopped to encrypt the config").arg(who()));
     runSystemctl({ QStringLiteral("--user"), QStringLiteral("stop"), Paths::unitName() }, [this, key](int) {
         QProcess p;
         // the key reaches rclone through the environment, never the command line
@@ -513,6 +612,7 @@ void RcloneManager::resetCredentials()
         setConfigState(QString());
         setDaemonRunning(false);
         setStarting(true);
+        actionLog(QStringLiteral("%1: rclone service restarted (%2)").arg(who(), QLatin1String(Q_FUNC_INFO)));
         runSystemctl({ QStringLiteral("--user"), QStringLiteral("restart"), Paths::unitName() },
                      [this](int) { waitForDaemon(30, true); });
     }, 10000);
@@ -543,9 +643,16 @@ void RcloneManager::refresh()
         }
         m_config = dump;
         m_rc.call(QStringLiteral("mount/listmounts"), QVariantMap(), [this](const QVariantMap& res, const QString& err) {
+            if (!err.isEmpty()) {
+                // no answer is not "nothing mounted": keep the last known state
+                m_refreshing = false;
+                actionLog(QStringLiteral("mount/listmounts failed: %1").arg(err));
+                rebuild();
+                return;
+            }
             QHash<QString, QString> mps, fss;
             QSet<QString> live;
-            if (err.isEmpty()) {
+            {
                 for (const QVariant& v : res.value(QStringLiteral("mountPoints")).toList()) {
                     const QVariantMap m = v.toMap();
                     const QString fs = m.value(QStringLiteral("Fs")).toString();
@@ -555,6 +662,12 @@ void RcloneManager::refresh()
                     fss.insert(name, fs);
                     live.insert(mp);
                 }
+            }
+            if (QStringList(mps.keys()) != QStringList(m_mountPoints.keys()) || !m_loggedMounts) {
+                QStringList names = mps.keys();
+                names.sort();
+                actionLog(QStringLiteral("%1: rclone reports mounted: %2").arg(who(), names.isEmpty() ? QStringLiteral("nothing") : names.join(QStringLiteral(", "))));
+                m_loggedMounts = true;
             }
             m_mountPoints = mps;
             m_mountFs = fss;
@@ -663,6 +776,7 @@ void RcloneManager::rebuild()
         e[QStringLiteral("subPath")] = m_settings.value(QStringLiteral("subPath")).toString();
         e[QStringLiteral("cacheMode")] = m_settings.value(QStringLiteral("cacheMode"), QStringLiteral("writes")).toString();
         e[QStringLiteral("readOnly")] = m_settings.value(QStringLiteral("readOnly"), false).toBool();
+        e[QStringLiteral("autoMount")] = m_settings.value(QStringLiteral("autoMount"), false).toBool();
         e[QStringLiteral("dirCacheTime")] = m_settings.value(QStringLiteral("dirCacheTime"), QStringLiteral("1m")).toString();
         m_settings.endGroup();
 
@@ -686,6 +800,197 @@ void RcloneManager::rebuild()
         emit remotesChanged();
     }
     updatePolling();
+    if (m_autoMount && !m_autoDone)
+        QTimer::singleShot(0, this, &RcloneManager::autoMountStep);
+}
+
+// ---------------------------------------------------------------- mount at login
+
+int RcloneManager::autoMountCount() const
+{
+    int n = 0;
+    for (const QVariant& v : m_remotes)
+        if (v.toMap().value(QStringLiteral("autoMount")).toBool())
+            ++n;
+    return n;
+}
+
+void RcloneManager::setAutoMount(const QString& name, bool on)
+{
+    if (!m_config.contains(name))
+        return;
+    m_settings.setValue(QStringLiteral("remote/") + name + QStringLiteral("/autoMount"), on);
+    m_settings.sync();
+    rebuild();
+    updateAutostartUnit();
+}
+
+void RcloneManager::updateAutostartUnit()
+{
+    // the unit file is in the RPM; enabling only links it into
+    // ~/.config/systemd/user/user-session.target.wants
+    bool any = false;
+    m_settings.beginGroup(QStringLiteral("remote"));
+    for (const QString& g : m_settings.childGroups())
+        any = any || m_settings.value(g + QStringLiteral("/autoMount"), false).toBool();
+    m_settings.endGroup();
+    runSystemctl({ QStringLiteral("--user"), any ? QStringLiteral("enable") : QStringLiteral("disable"),
+                   Paths::autoMountUnit() },
+                 [this, any](int code) {
+                     if (code != 0)
+                         setError(any ? QStringLiteral("Automatisches Einbinden ließ sich nicht einschalten (systemctl --user enable %1)").arg(Paths::autoMountUnit())
+                                      : QStringLiteral("Automatisches Einbinden ließ sich nicht ausschalten (systemctl --user disable %1)").arg(Paths::autoMountUnit()));
+                 });
+}
+
+// true while Android App Support is (probably) still coming up after boot
+bool RcloneManager::appSupportStarting()
+{
+    const QString unit = QStringLiteral("appsupport@%1.service").arg(QDir::home().dirName());
+    QProcess p;
+    p.start(QStringLiteral("systemctl"), { QStringLiteral("show"), unit, QStringLiteral("-p"), QStringLiteral("LoadState"),
+                                           QStringLiteral("-p"), QStringLiteral("ActiveState") });
+    if (!p.waitForFinished(5000))
+        return false;
+    const QString out = QString::fromUtf8(p.readAllStandardOutput());
+    if (!out.contains(QStringLiteral("LoadState=loaded")))
+        return false; // no Android App Support
+    if (out.contains(QStringLiteral("ActiveState=active"))) {
+        // give its mounts a few seconds to settle
+        if (m_appSupportUpAt == 0)
+            m_appSupportUpAt = QDateTime::currentMSecsSinceEpoch();
+        return QDateTime::currentMSecsSinceEpoch() - m_appSupportUpAt < 10000;
+    }
+    if (out.contains(QStringLiteral("ActiveState=activating")))
+        return true;
+    // not running: it may still be started early in the session, so wait
+    // only during the first 4 minutes after boot
+    QFile up(QStringLiteral("/proc/uptime"));
+    if (!up.open(QIODevice::ReadOnly))
+        return false;
+    return up.readAll().split(' ').value(0).toDouble() < 240;
+}
+
+void RcloneManager::runAutoMount()
+{
+    m_autoMount = true;
+    // no polling in the background run: mount() refreshes by itself
+    m_active = false;
+    if (!installed()) {
+        qWarning("fernablage automount: rclone is not installed");
+        m_autoDone = true;
+        QTimer::singleShot(0, this, &RcloneManager::autoMountFinished);
+    }
+}
+
+void RcloneManager::autoMountStep()
+{
+    if (!m_autoMount || m_autoDone)
+        return;
+    if (!m_daemonRunning) {
+        // the service went away (stopped by an app instance, crashed): start it
+        // again; the retry below calls refresh, which brings us back here
+        if (!m_starting) {
+            qInfo("fernablage automount: rclone service is gone, starting it again");
+            setConfigState(QString());
+            startDaemon();
+        }
+        return;
+    }
+    if (!configUsable())
+        return;
+    if (m_watchEnd == 0 && appSupportStarting()) {
+        // Android App Support unmounts FUSE mounts while its container comes
+        // up (all mounts share propagation; seen 2026-12-17: rclone reported
+        // "Unmounted rclone mount" 3 s after our mount, during its start)
+        if (!m_toldAppSupport)
+            qInfo("fernablage automount: waiting for Android App Support to finish starting");
+        m_toldAppSupport = true;
+        if (!m_autoRetryScheduled) {
+            m_autoRetryScheduled = true;
+            QTimer::singleShot(5000, this, [this]() { m_autoRetryScheduled = false; autoMountStep(); });
+        }
+        return;
+    }
+    bool waiting = false;
+    QStringList failed;
+    for (const QVariant& v : m_remotes) {
+        const QVariantMap r = v.toMap();
+        if (!r.value(QStringLiteral("autoMount")).toBool())
+            continue;
+        const QString name = r.value(QStringLiteral("name")).toString();
+        if (r.value(QStringLiteral("mounted")).toBool()) {
+            // let the read-ahead finish: it fills rclone's folder cache
+            if (m_warmup.contains(name))
+                waiting = true;
+            continue;
+        }
+        if (m_busy.contains(name)) {
+            waiting = true;
+            continue;
+        }
+        if (m_watchEnd > 0) {
+            // it was mounted and is gone, without the user: mount it again
+            if (m_remounts < 5) {
+                ++m_remounts;
+                qInfo("fernablage automount: %s was unmounted from outside, mounting again", qPrintable(name));
+                actionLog(QStringLiteral("automount: %1 was unmounted from outside, mounting again").arg(name));
+                mount(name);
+                waiting = true;
+            }
+            continue;
+        }
+        if (!m_autoTried.contains(name)) {
+            m_autoTried.insert(name);
+            qInfo("fernablage automount: mounting %s", qPrintable(name));
+            mount(name);
+            waiting = true;
+            continue;
+        }
+        failed << name;
+    }
+    if (waiting || m_autoRetryScheduled)
+        return;
+    if (failed.isEmpty() && m_watchEnd == 0) {
+        // stay a while and check that the mounts survive the rest of the boot
+        // Android App Support goes on unmounting after it reports "active"
+        // (its SD card daemon /system/bin/sdcard started 38 s later and the
+        // mount was gone a second after, 2026-12-17): watch at least 2 minutes
+        // and until 5 minutes after boot
+        qint64 watchMs = 120000;
+        QFile up(QStringLiteral("/proc/uptime"));
+        if (up.open(QIODevice::ReadOnly)) {
+            const qint64 toFive = qint64((300.0 - up.readAll().split(' ').value(0).toDouble()) * 1000);
+            watchMs = qMax(watchMs, toFive);
+        }
+        m_watchEnd = QDateTime::currentMSecsSinceEpoch() + watchMs;
+        qInfo("fernablage automount: mounted, watching for %d s", int(watchMs / 1000));
+    }
+    if (m_watchEnd > 0 && QDateTime::currentMSecsSinceEpoch() < m_watchEnd) {
+        m_autoRetryScheduled = true;
+        QTimer::singleShot(10000, this, [this]() { m_autoRetryScheduled = false; refresh(); autoMountStep(); });
+        return;
+    }
+    if (failed.isEmpty() || m_autoRound >= 20) {
+        if (!failed.isEmpty())
+            qWarning("fernablage automount: giving up on %s", qPrintable(failed.join(QStringLiteral(", "))));
+        m_autoDone = true;
+        qInfo("fernablage automount: done");
+        emit autoMountFinished();
+        return;
+    }
+    qInfo("fernablage automount: %s failed, trying again in 30 s", qPrintable(failed.join(QStringLiteral(", "))));
+    // probably no network yet: try again in 30 s (20 times = 10 minutes)
+    ++m_autoRound;
+    m_autoRetryScheduled = true;
+    QTimer::singleShot(30000, this, [this, failed]() {
+        m_autoRetryScheduled = false;
+        for (const QString& n : failed)
+            m_autoTried.remove(n);
+        refresh();
+        // refresh() does nothing while the service is down: the step restarts it
+        autoMountStep();
+    });
 }
 
 void RcloneManager::setBusy(const QString& name, const QString& text)
@@ -734,10 +1039,17 @@ void RcloneManager::mount(const QString& name)
         return;
     const QString mp = mountPointFor(name);
 
-    // a dead mount from a crashed rclone blocks the folder
-    if (rcloneMountsInSystem().contains(mp))
+    // a dead mount from a crashed rclone blocks the folder; a live one is
+    // already ours (rcd's list was just not read yet): leave it alone
+    if (rcloneMountsInSystem().contains(mp)) {
+        if (!isDeadMount(mp)) {
+            refresh();
+            return;
+        }
+        actionLog(QStringLiteral("removed dead mount %1 before mounting").arg(mp));
         QProcess::execute(Paths::shimDir() + QStringLiteral("/fusermount3"),
                           { QStringLiteral("-u"), QStringLiteral("-z"), mp });
+    }
     const bool baseExisted = QFileInfo(mountBase()).isDir();
     if (!QDir().mkpath(mp)) {
         m_remoteError.insert(name, QStringLiteral("Kann Ordner %1 nicht anlegen").arg(mp));
@@ -785,12 +1097,20 @@ void RcloneManager::mount(const QString& name)
     setBusy(name, QStringLiteral("Verbinde …"));
     m_rc.call(QStringLiteral("mount/mount"), p, [this, name, mp](const QVariantMap&, const QString& err) {
         if (!err.isEmpty()) {
+            if (m_autoMount)
+                qWarning("fernablage automount: %s: %s", qPrintable(name), qPrintable(err));
             m_remoteError.insert(name, friendlyError(err));
             QDir().rmdir(mp);
             m_busy.remove(name);
             refresh();
             return;
         }
+        if (m_autoMount)
+            qInfo("fernablage automount: %s mounted", qPrintable(name));
+        // known right away, not only after the next refresh (the automount
+        // step would otherwise count it as failed)
+        m_mountPoints.insert(name, mp);
+        m_mountFs.insert(name, fsFor(name));
         m_busy.remove(name);
         refresh();
         warmUp(name);
@@ -887,6 +1207,7 @@ void RcloneManager::doUnmount(const QString& name, const QString& mountPoint)
     stopWarmUp(name);
     m_remoteError.remove(name);
     setBusy(name, QStringLiteral("Trenne …"));
+    actionLog(QStringLiteral("unmount %1 (by the user)").arg(name));
     m_rc.call(QStringLiteral("mount/unmount"), { { QStringLiteral("mountPoint"), mountPoint } },
               [this, name, mountPoint](const QVariantMap&, const QString& err) {
                   if (!err.isEmpty()) {
@@ -954,6 +1275,11 @@ void RcloneManager::saveRemote(bool isNew, const QString& name, const QString& t
     m_settings.setValue(QStringLiteral("subPath"), appOpts.value(QStringLiteral("subPath")).toString().trimmed());
     m_settings.setValue(QStringLiteral("cacheMode"), appOpts.value(QStringLiteral("cacheMode"), QStringLiteral("writes")).toString());
     m_settings.setValue(QStringLiteral("readOnly"), appOpts.value(QStringLiteral("readOnly")).toBool());
+    const bool autoBefore = m_settings.value(QStringLiteral("autoMount"), false).toBool();
+    const bool autoAfter = appOpts.value(QStringLiteral("autoMount"), autoBefore).toBool();
+    m_settings.setValue(QStringLiteral("autoMount"), autoAfter);
+    if (autoAfter != autoBefore)
+        QTimer::singleShot(0, this, &RcloneManager::updateAutostartUnit);
     m_settings.setValue(QStringLiteral("dirCacheTime"), appOpts.value(QStringLiteral("dirCacheTime"), QStringLiteral("1m")).toString());
     m_settings.endGroup();
     m_settings.sync();
@@ -1089,7 +1415,10 @@ void RcloneManager::deleteRemote(const QString& name)
                   if (!err.isEmpty()) {
                       setError(QStringLiteral("%1: %2").arg(name, err));
                   } else {
+                      const bool hadAuto = m_settings.value(QStringLiteral("remote/") + name + QStringLiteral("/autoMount"), false).toBool();
                       m_settings.remove(QStringLiteral("remote/") + name);
+                      if (hadAuto)
+                          QTimer::singleShot(500, this, &RcloneManager::updateAutostartUnit);
                       m_remoteError.remove(name);
                       // only clean cache files are left (checked above)
                       QDir(Paths::cacheDir() + QStringLiteral("/vfs/") + name).removeRecursively();

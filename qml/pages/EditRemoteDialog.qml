@@ -104,6 +104,7 @@ Dialog {
             "subPath": subPathField.text.trim(),
             "cacheMode": ["writes", "full", "off"][cacheBox.currentIndex],
             "readOnly": readOnlySwitch.checked,
+            "autoMount": autoMountSwitch.checked,
             "dirCacheTime": ["1m", "15m", "1h"][dirCacheBox.currentIndex]
         })
     }
@@ -316,6 +317,13 @@ Dialog {
                     MenuItem { text: "15 Minuten" }
                     MenuItem { text: "1 Stunde" }
                 }
+            }
+
+            TextSwitch {
+                id: autoMountSwitch
+                text: "Beim Start einbinden"
+                description: "Nach dem ersten Entsperren des Telefons, sobald das Netz da ist"
+                checked: dialog.remote ? dialog.remote.autoMount : false
             }
 
             TextSwitch {

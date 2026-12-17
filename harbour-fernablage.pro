@@ -2,7 +2,7 @@ TARGET = harbour-fernablage
 
 CONFIG += sailfishapp c++11
 # gui-private for QZipReader (unpacks the rclone download)
-QT += quick network gui-private
+QT += quick network gui-private dbus
 
 QMAKE_LFLAGS += -rdynamic
 
@@ -27,6 +27,7 @@ DISTFILES += qml/harbour-fernablage.qml \
     qml/pages/*.qml \
     rpm/harbour-fernablage.spec \
     harbour-fernablage.desktop \
-    systemd/harbour-fernablage-rclone.service
+    systemd/harbour-fernablage-rclone.service \
+    systemd/harbour-fernablage-automount.service
 
 SAILFISHAPP_ICONS = 86x86 108x108 128x128 172x172

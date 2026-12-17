@@ -84,6 +84,14 @@ Page {
                 }
             }
 
+            TextSwitch {
+                text: "Beim Start einbinden"
+                description: "Nach dem ersten Entsperren des Telefons, sobald das Netz da ist"
+                automaticCheck: false
+                checked: !!page.r && page.r.autoMount
+                onClicked: if (page.r) Rclone.setAutoMount(page.name, !page.r.autoMount)
+            }
+
             Label {
                 visible: !!page.r && page.r.error !== ""
                 x: Theme.horizontalPageMargin

@@ -17,6 +17,8 @@ inline QString configFile() { return dataDir() + QStringLiteral("/rclone.conf");
 inline QString cacheDir() { return dataDir() + QStringLiteral("/cache"); }
 inline QString settingsFile() { return dataDir() + QStringLiteral("/fernablage.ini"); }
 inline QString unitName() { return QStringLiteral("harbour-fernablage-rclone.service"); }
+// runs the app with FERNABLAGE_AUTOMOUNT=1 after login; enabled while a remote wants it
+inline QString autoMountUnit() { return QStringLiteral("harbour-fernablage-automount.service"); }
 }
 
 #endif

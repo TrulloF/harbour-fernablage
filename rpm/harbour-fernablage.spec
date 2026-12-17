@@ -1,6 +1,6 @@
 Name:       harbour-fernablage
 Summary:    Mount network and cloud storage with rclone
-Version:    0.1.4
+Version:    0.1.13
 Release:    1
 Group:      Qt/Qt
 License:    MIT
@@ -15,6 +15,7 @@ BuildRequires:  pkgconfig(Qt5Core)
 BuildRequires:  pkgconfig(Qt5Qml)
 BuildRequires:  pkgconfig(Qt5Quick)
 BuildRequires:  pkgconfig(Qt5Network)
+BuildRequires:  pkgconfig(Qt5DBus)
 BuildRequires:  pkgconfig(sailfishsecrets)
 BuildRequires:  desktop-file-utils
 
@@ -50,6 +51,8 @@ desktop-file-install --delete-original       \
 # systemd user unit that runs "rclone rcd" and holds the mounts
 mkdir -p %{buildroot}%{_prefix}/lib/systemd/user
 install -m 644 -p %{src_root}/systemd/harbour-fernablage-rclone.service %{buildroot}%{_prefix}/lib/systemd/user/
+# mount at login, enabled per user by the app
+install -m 644 -p %{src_root}/systemd/harbour-fernablage-automount.service %{buildroot}%{_prefix}/lib/systemd/user/
 
 for size in 86x86 108x108 128x128 172x172; do
     mkdir -p %{buildroot}%{_datadir}/icons/hicolor/${size}/apps
@@ -63,4 +66,5 @@ done
 %{_datadir}/%{name}
 %{_datadir}/applications/%{name}.desktop
 %{_prefix}/lib/systemd/user/harbour-fernablage-rclone.service
+%{_prefix}/lib/systemd/user/harbour-fernablage-automount.service
 %{_datadir}/icons/hicolor/*/apps/%{name}.png

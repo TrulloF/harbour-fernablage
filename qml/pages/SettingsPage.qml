@@ -53,6 +53,11 @@ Page {
                      : Rclone.configState === "unavailable" ? "nicht verschlüsselt" : "…"
             }
             DetailItem {
+                label: "Beim Start einbinden"
+                value: Rclone.autoMountCount === 0 ? "keine Verbindung"
+                     : Rclone.autoMountCount === 1 ? "1 Verbindung" : Rclone.autoMountCount + " Verbindungen"
+            }
+            DetailItem {
                 label: "Dienst"
                 value: Rclone.daemonRunning ? "läuft" : Rclone.starting ? "startet" : "aus"
             }
