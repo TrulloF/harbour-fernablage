@@ -1,12 +1,14 @@
 Name:       harbour-fernablage
 Summary:    Mount network and cloud storage with rclone
-Version:    0.1.17
+Version:    0.1.18
 Release:    1
 Group:      Qt/Qt
 License:    MIT
 URL:        https://github.com/TrulloF/harbour-fernablage
 
 Requires:   sailfishsilica-qt5 >= 0.10.9
+# ssh-keyscan: fetches the key of an SFTP server at the first contact
+Requires:   openssh-clients
 # fusermount (setuid): the app links it as fusermount3 for rclone
 Requires:   fuse
 

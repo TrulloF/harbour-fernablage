@@ -25,7 +25,10 @@ Page {
                 width: parent.width - 2*x
                 wrapMode: Text.WordWrap
                 color: Theme.highlightColor
-                text: (page.pending > 0
+                text: (page.pending < 0
+                       ? "rclone antwortet gerade nicht. Es ist unklar, ob noch Dateien hochgeladen werden. "
+                       : "")
+                      + (page.pending > 0
                        ? page.pending + (page.pending === 1 ? " Datei ist" : " Dateien sind") + " noch nicht fertig hochgeladen. "
                        : "")
                       + (page.failed > 0
@@ -45,7 +48,7 @@ Page {
             }
 
             Button {
-                visible: page.pending > 0
+                visible: page.pending !== 0
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: Theme.buttonWidthLarge
                 text: "Nach dem Hochladen trennen"

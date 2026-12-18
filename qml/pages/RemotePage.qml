@@ -109,6 +109,15 @@ Page {
             }
 
             Button {
+                visible: !!page.r && page.r.hostKeyChanged && !page.r.mounted
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: Theme.buttonWidthLarge
+                enabled: !!page.r && !page.r.busy
+                text: "Neuen Serverschlüssel annehmen"
+                onClicked: { page.testText = ""; Rclone.trustHostKey(page.name) }
+            }
+
+            Button {
                 visible: !!page.r && page.r.mounted
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: "Ordner öffnen"
@@ -147,6 +156,11 @@ Page {
                 visible: !!page.r && page.r.server !== ""
                 label: page.r && page.r.type === "webdav" ? "Adresse" : "Server"
                 value: page.r ? page.r.server : ""
+            }
+            DetailItem {
+                visible: !!page.r && page.r.hostKey !== ""
+                label: "Serverschlüssel"
+                value: page.r ? page.r.hostKey : ""
             }
             DetailItem {
                 visible: !!page.r && page.r.user !== ""

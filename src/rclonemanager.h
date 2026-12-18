@@ -91,6 +91,8 @@ public:
                                 const QVariantMap& params, const QVariantMap& appOpts);
     Q_INVOKABLE void deleteRemote(const QString& name);
     Q_INVOKABLE void testRemote(const QString& name);
+    // SFTP: accept the server's new key after "hostKeyChanged"
+    Q_INVOKABLE void trustHostKey(const QString& name);
     Q_INVOKABLE void queryAbout(const QString& name);
 
     // OAuth login for onedrive, drive, dropbox through "rclone authorize"
@@ -112,6 +114,7 @@ signals:
     void configStateChanged();
     void autoMountFinished();
 
+    // pending -1: rclone did not answer, unknown
     void unmountBlocked(const QString& name, int pending, int failed);
     void testFinished(const QString& name, bool ok, const QString& message);
     void aboutResult(const QString& name, bool ok, double total, double used, double free, const QString& message);
@@ -150,6 +153,9 @@ private:
     void doUnmount(const QString& name, const QString& mountPoint);
     void continueConfig(const QString& name, const QVariantMap& resp, int round);
     void finishSave(const QString& name, const QString& error);
+    void saveOptions(const QString& name, const QVariantMap& appOpts);
+    void ensureHostKey(const QString& name, std::function<void(const QString&)> done);
+    void noteHostKey(const QString& name, const QString& err);
     int dirtyFilesInCache(const QString& name) const;
     QString fsFor(const QString& name) const;
     void setBusy(const QString& name, const QString& text);
@@ -177,6 +183,8 @@ private:
     QHash<QString, QString> m_busy;         // name -> what is going on
     QHash<QString, QString> m_remoteError;  // name -> last error
     QSet<QString> m_unmountWhenDone;
+    QSet<QString> m_hostKeyChanged;         // SFTP servers that answered with another key
+    QHash<QString, QVariantMap> m_pendingOpts; // app options of a connection being saved
     QSet<QString> m_triedDrives;            // OneDrive drive ids tried in the current setup
     QHash<QString, QString> m_warmup;       // name -> progress text while folders are read ahead
     QHash<QString, int> m_warmGen;          // name -> generation, so a stale warm-up stops
@@ -197,6 +205,8 @@ private:
     bool m_toldAppSupport = false;
     qint64 m_appSupportUpAt = 0;
     qint64 m_watchEnd = 0;
+    qint64 m_autoDeadline = 0;
+    int m_autoStartFailures = 0;
     int m_remounts = 0;
     bool appSupportStarting();
     QString who() const;

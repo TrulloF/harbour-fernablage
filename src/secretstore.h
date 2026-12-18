@@ -39,6 +39,7 @@ public:
 private:
     QStringList storagePlugins() const;
     bool ensureCollection();
+    bool storeNew(const QString &name, const QString &value);
     Sailfish::Secrets::Secret::Identifier identifier(const QString &name, const QString &plugin) const;
 
     Sailfish::Secrets::SecretManager m_manager;
