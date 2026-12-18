@@ -56,6 +56,12 @@ Page {
                 text: "Bearbeiten"
                 onClicked: pageStack.push(Qt.resolvedUrl("EditRemoteDialog.qml"), { remote: page.r })
             }
+            MenuItem {
+                visible: !!page.r && page.r.mounted
+                enabled: !!page.r && !page.r.busy && page.r.warmText === ""
+                text: "Ordner neu einlesen"
+                onClicked: Rclone.rereadFolders(page.name)
+            }
         }
 
         Column {
@@ -106,7 +112,7 @@ Page {
                 visible: !!page.r && page.r.mounted
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: "Ordner öffnen"
-                onClicked: Qt.openUrlExternally("file://" + page.r.mountPoint)
+                onClicked: Rclone.openFolder(page.name)
             }
 
             SectionHeader { text: "Uploads" ; visible: !!page.r && page.r.mounted }

@@ -54,6 +54,31 @@ Dialog {
         return remote && remote.params && remote.params[key] !== undefined ? String(remote.params[key]) : ""
     }
 
+    // rclone wants host and port apart ("host:port" as host fails with "too
+    // many colons in address"), but addresses are often pasted whole, e.g.
+    // ftp://name@abc.myfritz.net:12345/folder
+    function splitAddress(text) {
+        var r = { host: text.trim(), port: "", user: "", path: "" }
+        r.host = r.host.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "")
+        var slash = r.host.indexOf("/")
+        if (slash >= 0) {
+            r.path = r.host.substring(slash).replace(/^\/+|\/+$/g, "")
+            r.host = r.host.substring(0, slash)
+        }
+        var at = r.host.lastIndexOf("@")
+        if (at >= 0) {
+            r.user = r.host.substring(0, at).split(":")[0]
+            r.host = r.host.substring(at + 1)
+        }
+        // one colon only, or an IPv6 address in brackets
+        var m = /^([^:]+|\[[^\]]+\]):(\d*)$/.exec(r.host)
+        if (m) {
+            r.host = m[1]
+            r.port = m[2]
+        }
+        return r
+    }
+
     Connections {
         target: Rclone
         onAuthUrl: {
@@ -78,6 +103,7 @@ Dialog {
         for (var i = 0; i < fieldRepeater.count; i++) {
             var it = fieldRepeater.itemAt(i)
             if (it && it.required && it.value.trim() === "") return false
+            if (it && it.key === "host" && splitAddress(it.value).host === "") return false
         }
         if (isCloud && isNew && token === "") return false
         return true
@@ -88,6 +114,14 @@ Dialog {
         for (var i = 0; i < fieldRepeater.count; i++) {
             var it = fieldRepeater.itemAt(i)
             params[it.key] = it.value.trim()
+        }
+        var subPath = subPathField.text.trim()
+        if (params["host"] !== undefined) {
+            var addr = splitAddress(params["host"])
+            params["host"] = addr.host
+            if (addr.port !== "") params["port"] = addr.port
+            if (addr.user !== "" && params["user"] === "") params["user"] = addr.user
+            if (addr.path !== "" && subPath === "") subPath = addr.path
         }
         if (type === "webdav")
             params["vendor"] = ["nextcloud", "owncloud", "sharepoint", "other"][vendorBox.currentIndex]
@@ -101,7 +135,7 @@ Dialog {
         if (type === "drive" && isNew)
             params["scope"] = "drive"
         Rclone.saveRemote(isNew, nameField.text.trim(), type, params, {
-            "subPath": subPathField.text.trim(),
+            "subPath": subPath,
             "cacheMode": ["writes", "full", "off"][cacheBox.currentIndex],
             "readOnly": readOnlySwitch.checked,
             "autoMount": autoMountSwitch.checked,

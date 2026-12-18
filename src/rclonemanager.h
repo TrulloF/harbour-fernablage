@@ -74,6 +74,10 @@ public:
     // unmount as soon as the uploads of this remote are done
     Q_INVOKABLE void unmountWhenDone(const QString& name);
     Q_INVOKABLE void cancelUnmountWhenDone(const QString& name);
+    // opens the mounted folder in File Browser
+    Q_INVOKABLE void openFolder(const QString& name);
+    // forgets the remembered folder lists of a mount and reads them again
+    Q_INVOKABLE void rereadFolders(const QString& name);
     // mount this remote after login (enables/disables the automount unit)
     Q_INVOKABLE void setAutoMount(const QString& name, bool on);
 

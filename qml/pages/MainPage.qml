@@ -190,7 +190,13 @@ Page {
                     MenuItem {
                         visible: item.r.mounted
                         text: "Ordner öffnen"
-                        onClicked: Qt.openUrlExternally("file://" + item.r.mountPoint)
+                        onClicked: Rclone.openFolder(item.r.name)
+                    }
+                    MenuItem {
+                        visible: item.r.mounted
+                        enabled: !item.r.busy && item.r.warmText === ""
+                        text: "Ordner neu einlesen"
+                        onClicked: Rclone.rereadFolders(item.r.name)
                     }
                     MenuItem {
                         text: "Bearbeiten"

@@ -1159,7 +1159,8 @@ void RcloneManager::mount(const QString& name)
 void RcloneManager::warmUp(const QString& name)
 {
     const int gen = ++m_warmGen[name];
-    const QString fs = fsFor(name);
+    // the running mount's path: the subfolder may have been edited since
+    const QString fs = m_mountFs.value(name, fsFor(name));
     m_warmup.insert(name, QStringLiteral("Lese Ordner …"));
     rebuild();
     m_rc.call(QStringLiteral("vfs/refresh"), { { QStringLiteral("fs"), fs } },
@@ -1190,6 +1191,52 @@ void RcloneManager::warmUp(const QString& name)
             warmStep(name, fs, dirs, 0, gen);
         }, 300000);
     }, 300000);
+}
+
+// Qt.openUrlExternally() fails for folders ("empty file"), and Jolla's file
+// manager only opens the home folder and external drives. File Browser takes
+// the folder as argument. Not --single-instance: a running File Browser would
+// only be raised, without going to the folder.
+void RcloneManager::openFolder(const QString& name)
+{
+    if (!m_mountPoints.contains(name))
+        return;
+    const QString mp = m_mountPoints.value(name);
+    const QString browser = QStringLiteral("/usr/bin/harbour-file-browser");
+    m_remoteError.remove(name);
+    if (!QFileInfo(browser).isExecutable())
+        m_remoteError.insert(name, QStringLiteral("„File Browser“ ist nicht installiert. Der Ordner liegt unter %1").arg(mp));
+    else if (!QProcess::startDetached(QStringLiteral("/usr/bin/invoker"),
+                                      { QStringLiteral("--type=silica-qt5"), QStringLiteral("--no-wait"),
+                                        QStringLiteral("--desktop-file=harbour-file-browser.desktop"), browser, mp }))
+        m_remoteError.insert(name, QStringLiteral("File Browser ließ sich nicht starten. Der Ordner liegt unter %1").arg(mp));
+    rebuild();
+}
+
+// FTP and SMB servers do not report changes, so something another device added
+// stays hidden until DirCacheTime is over. rclone keeps folders with changes
+// that are not uploaded yet.
+void RcloneManager::rereadFolders(const QString& name)
+{
+    if (!m_mountPoints.contains(name) || m_busy.contains(name))
+        return;
+    stopWarmUp(name);
+    const int gen = ++m_warmGen[name];
+    m_remoteError.remove(name);
+    m_warmup.insert(name, QStringLiteral("Lese Ordner …"));
+    rebuild();
+    m_rc.call(QStringLiteral("vfs/forget"), { { QStringLiteral("fs"), m_mountFs.value(name, fsFor(name)) } },
+              [this, name, gen](const QVariantMap&, const QString& err) {
+        if (m_warmGen.value(name) != gen)
+            return; // unmounted meanwhile
+        if (!err.isEmpty()) {
+            m_remoteError.insert(name, friendlyError(err));
+            m_warmup.remove(name);
+            rebuild();
+            return;
+        }
+        warmUp(name);
+    }, 30000);
 }
 
 void RcloneManager::warmStep(const QString& name, const QString& fs, const QStringList& dirs, int i, int gen)
