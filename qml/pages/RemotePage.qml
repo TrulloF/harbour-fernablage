@@ -236,5 +236,7 @@ Page {
                 text: page.testText
             }
         }
+
+        VerticalScrollDecorator { }
     }
 }

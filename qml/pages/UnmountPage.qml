@@ -75,5 +75,7 @@ Page {
                 onClicked: pageStack.pop()
             }
         }
+
+        VerticalScrollDecorator { }
     }
 }

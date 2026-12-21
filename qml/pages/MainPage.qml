@@ -109,7 +109,7 @@ Page {
                 x: Theme.horizontalPageMargin
                 spacing: Theme.paddingMedium
                 BusyIndicator {
-                    size: BusySize.Small
+                    size: BusyIndicatorSize.Small
                     running: Rclone.starting
                     visible: running
                     anchors.verticalCenter: parent.verticalCenter
@@ -216,7 +216,7 @@ Page {
                 id: col
                 anchors {
                     left: parent.left; leftMargin: Theme.horizontalPageMargin
-                    right: sw.left; rightMargin: Theme.paddingMedium
+                    right: openButton.visible ? openButton.left : sw.left; rightMargin: Theme.paddingMedium
                     verticalCenter: parent.verticalCenter
                 }
                 Label {
@@ -256,6 +256,15 @@ Page {
                     color: Theme.errorColor
                     text: item.r.error
                 }
+            }
+
+            IconButton {
+                id: openButton
+                anchors.right: sw.left
+                anchors.verticalCenter: parent.verticalCenter
+                visible: item.r.mounted
+                icon.source: "image://theme/icon-m-folder"
+                onClicked: Rclone.openFolder(item.r.name)
             }
 
             Switch {

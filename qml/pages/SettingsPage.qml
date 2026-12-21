@@ -108,5 +108,7 @@ Page {
                       + "müssen die Verbindungen neu angelegt werden."
             }
         }
+
+        VerticalScrollDecorator { }
     }
 }

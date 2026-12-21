@@ -50,6 +50,15 @@ Dialog {
     property string authState: ""   // "", "waiting", "ok", "failed"
     property string authMessage: ""
 
+    // Enter goes on to the next text field; after the last one it closes the keyboard
+    function focusField(index) {
+        var next = index < fieldRepeater.count ? fieldRepeater.itemAt(index) : null
+        if (next && next.field)
+            next.field.forceActiveFocus()
+        else
+            subPathField.forceActiveFocus()
+    }
+
     function param(key) {
         return remote && remote.params && remote.params[key] !== undefined ? String(remote.params[key]) : ""
     }
@@ -182,7 +191,7 @@ Dialog {
                              ? "Nur Buchstaben, Ziffern, _ . - (keine Leerzeichen)"
                              : Rclone.mountPointFor(text.trim() || "…").replace(/^\/home\/[^/]+/, "~")
                 EnterKey.iconSource: "image://theme/icon-m-enter-next"
-                EnterKey.onClicked: focus = false
+                EnterKey.onClicked: dialog.focusField(0)
             }
 
             // ---- server fields
@@ -191,6 +200,8 @@ Dialog {
                 model: dialog.fields
                 delegate: Item {
                     property string key: modelData.key
+                    property int fieldIndex: index
+                    property Item field: loader.item
                     property bool required: !!modelData.required
                     property string value: loader.item ? loader.item.text : ""
                     width: column.width
@@ -211,7 +222,7 @@ Dialog {
                                               | (modelData.kind === "number" ? Qt.ImhDigitsOnly : 0)
                                               | (modelData.kind === "url" ? Qt.ImhUrlCharactersOnly : 0)
                             EnterKey.iconSource: "image://theme/icon-m-enter-next"
-                            EnterKey.onClicked: focus = false
+                            EnterKey.onClicked: dialog.focusField(fieldIndex + 1)
                         }
                     }
                     Component {
@@ -222,7 +233,7 @@ Dialog {
                             placeholderText: dialog.remote && dialog.remote.hasPassword
                                              ? "unverändert lassen" : modelData.label
                             EnterKey.iconSource: "image://theme/icon-m-enter-next"
-                            EnterKey.onClicked: focus = false
+                            EnterKey.onClicked: dialog.focusField(fieldIndex + 1)
                         }
                     }
                 }
@@ -375,5 +386,7 @@ Dialog {
                 checked: dialog.remote ? dialog.remote.readOnly : false
             }
         }
+
+        VerticalScrollDecorator { }
     }
 }
