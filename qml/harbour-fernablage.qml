@@ -32,7 +32,7 @@ ApplicationWindow {
             if (r.warmText) return "Eingebunden · " + r.warmText
             return "Eingebunden: " + r.mountPoint.replace(/^\/home\/[^/]+/, "~")
         }
-        if (r.cachePending > 0) return r.cachePending + " Dateien warten auf Upload – einbinden"
+        if (r.cachePending > 0) return r.cachePending + (r.cachePending === 1 ? " Datei wartet" : " Dateien warten") + " auf Upload – einbinden"
         return "Nicht eingebunden"
     }
 

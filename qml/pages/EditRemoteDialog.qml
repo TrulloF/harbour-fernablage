@@ -129,6 +129,7 @@ Dialog {
             params["explicit_tls"] = tlsBox.currentIndex === 1 ? "true" : "false"
             params["tls"] = tlsBox.currentIndex === 2 ? "true" : "false"
             params["no_check_certificate"] = certSwitch.checked ? "true" : "false"
+            params["disable_tls13"] = tls12Switch.checked ? "true" : "false"
         }
         if (isCloud && token !== "")
             params["token"] = token
@@ -257,6 +258,13 @@ Dialog {
                 text: "Zertifikat nicht prüfen"
                 description: "Für Router und NAS mit selbst ausgestelltem Zertifikat"
                 checked: dialog.param("no_check_certificate") === "true"
+            }
+            TextSwitch {
+                id: tls12Switch
+                visible: dialog.type === "ftp" && tlsBox.currentIndex > 0
+                text: "Höchstens TLS 1.2"
+                description: "Mit TLS 1.3 bleiben Uploads zur Fritz!Box hängen"
+                checked: dialog.param("disable_tls13") !== "false"
             }
 
             // ---- cloud login

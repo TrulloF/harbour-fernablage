@@ -141,14 +141,34 @@ Page {
                 value: page.r ? page.r.erroredFiles : 0
             }
             Label {
+                visible: !!page.r && page.r.mounted
+                         && page.r.uploadsInProgress + page.r.uploadsQueued + page.r.erroredFiles > 0
+                x: Theme.horizontalPageMargin
+                width: parent.width - 2*x
+                wrapMode: Text.WordWrap
+                font.pixelSize: Theme.fontSizeExtraSmall
+                color: Theme.secondaryHighlightColor
+                text: "Bleibt ein Upload hängen: „Sofort trennen“, danach lässt er sich hier verwerfen."
+            }
+            Label {
                 visible: !!page.r && !page.r.mounted && page.r.cachePending > 0
                 x: Theme.horizontalPageMargin
                 width: parent.width - 2*x
                 wrapMode: Text.WordWrap
                 font.pixelSize: Theme.fontSizeSmall
                 color: Theme.errorColor
-                text: page.r ? page.r.cachePending + " Dateien liegen noch im Zwischenspeicher und sind nicht auf dem Server. "
-                               + "Einbinden, damit rclone sie hochlädt." : ""
+                text: page.r ? "Noch nicht auf dem Server, nur im Zwischenspeicher:\n"
+                               + page.r.waitingFiles.slice(0, 10).join("\n")
+                               + (page.r.cachePending > 10 ? "\n… und " + (page.r.cachePending - 10) + " weitere" : "")
+                               + "\nEinbinden, damit rclone sie hochlädt." : ""
+            }
+            Button {
+                visible: !!page.r && !page.r.mounted && page.r.cachePending > 0
+                enabled: !!page.r && !page.r.busy
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: "Verwerfen …"
+                onClicked: pageStack.push(Qt.resolvedUrl("DiscardDialog.qml"),
+                                          { name: page.name, files: page.r.waitingFiles })
             }
 
             SectionHeader { text: "Verbindung" }

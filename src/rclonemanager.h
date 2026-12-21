@@ -90,6 +90,8 @@ public:
     Q_INVOKABLE void saveRemote(bool isNew, const QString& name, const QString& type,
                                 const QVariantMap& params, const QVariantMap& appOpts);
     Q_INVOKABLE void deleteRemote(const QString& name);
+    // drops waiting uploads (paths from "waitingFiles") from the cache, not mounted only
+    Q_INVOKABLE void discardPending(const QString& name, const QStringList& files);
     Q_INVOKABLE void testRemote(const QString& name);
     // SFTP: accept the server's new key after "hostKeyChanged"
     Q_INVOKABLE void trustHostKey(const QString& name);
@@ -157,6 +159,8 @@ private:
     void ensureHostKey(const QString& name, std::function<void(const QString&)> done);
     void noteHostKey(const QString& name, const QString& err);
     int dirtyFilesInCache(const QString& name) const;
+    QStringList dirtyFileNames(const QString& name) const;
+    static bool unitFileChanged();
     QString fsFor(const QString& name) const;
     void setBusy(const QString& name, const QString& text);
     void rebuild();

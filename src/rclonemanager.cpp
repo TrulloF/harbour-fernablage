@@ -395,6 +395,14 @@ void RcloneManager::runSystemctl(const QStringList& args, std::function<void(int
     p->start(QStringLiteral("systemctl"), args);
 }
 
+bool RcloneManager::unitFileChanged()
+{
+    QProcess p;
+    p.start(QStringLiteral("systemctl"), { QStringLiteral("--user"), QStringLiteral("show"), Paths::unitName(),
+                                           QStringLiteral("-p"), QStringLiteral("NeedDaemonReload") });
+    return p.waitForFinished(3000) && p.readAllStandardOutput().contains("NeedDaemonReload=yes");
+}
+
 QString RcloneManager::who() const
 {
     return m_autoMount ? QStringLiteral("automount") : QStringLiteral("app");
@@ -421,8 +429,8 @@ void RcloneManager::pingThenStart(int attempt)
             return;
         }
         const QStringList start = { QStringLiteral("--user"), QStringLiteral("start"), Paths::unitName() };
-        runSystemctl({ QStringLiteral("--user"), QStringLiteral("daemon-reload") }, [this, attempt, start](int) {
-        runSystemctl(start, [this, attempt, start](int code) {
+        auto startUnit = [this, attempt, start](int) {
+        runSystemctl(start, [this, attempt](int code) {
             if (code == 0) {
                 waitForDaemon(30, false);
             } else if (attempt == 0) {
@@ -434,7 +442,14 @@ void RcloneManager::pingThenStart(int attempt)
                 setError(QStringLiteral("rclone-Dienst lässt sich nicht starten (systemctl --user start %1)").arg(Paths::unitName()));
             }
         });
-        });
+        };
+        // Reload only when an update changed the unit file: a reload makes
+        // systemd 238 start other apps' finished login services again, which
+        // brought Whisperfish to the front on every start (2026-12-21).
+        if (unitFileChanged())
+            runSystemctl({ QStringLiteral("--user"), QStringLiteral("daemon-reload") }, startUnit);
+        else
+            startUnit(0);
     }, 2000);
 }
 
@@ -847,24 +862,55 @@ QString RcloneManager::typeLabel(const QString& type)
 
 int RcloneManager::dirtyFilesInCache(const QString& name) const
 {
+    return dirtyFileNames(name).size();
+}
+
+QStringList RcloneManager::dirtyFileNames(const QString& name) const
+{
     // rclone marks files that are not uploaded yet with "Dirty": true
     const QString dir = Paths::cacheDir() + QStringLiteral("/vfsMeta/") + name;
+    QStringList names;
     if (!QFileInfo(dir).isDir())
-        return 0;
-    int n = 0;
+        return names;
     QDirIterator it(dir, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
     while (it.hasNext()) {
         QFile f(it.next());
+        const QString rel = f.fileName().mid(dir.size() + 1);
         // what cannot be checked counts as not uploaded
         if (f.size() > 32 * 1024 * 1024 || !f.open(QIODevice::ReadOnly)) {
-            ++n;
+            names << rel;
             continue;
         }
         const QByteArray b = f.readAll();
         if (b.contains("\"Dirty\": true") || b.contains("\"Dirty\":true"))
-            ++n;
+            names << rel;
     }
-    return n;
+    names.sort();
+    return names;
+}
+
+void RcloneManager::discardPending(const QString& name, const QStringList& files)
+{
+    // while mounted, rclone itself holds these files
+    if (m_mountPoints.contains(name) || m_busy.contains(name) || rcloneMountsInSystem().contains(mountPointFor(name))) {
+        setError(QStringLiteral("„%1“ ist eingebunden – erst trennen").arg(name));
+        return;
+    }
+    // only what the user has seen and confirmed, and only if still waiting
+    const QStringList waiting = dirtyFileNames(name);
+    for (const QString& f : files) {
+        if (!waiting.contains(f))
+            continue;
+        const QString data = Paths::cacheDir() + QStringLiteral("/vfs/") + name + QLatin1Char('/') + f;
+        const QString meta = Paths::cacheDir() + QStringLiteral("/vfsMeta/") + name + QLatin1Char('/') + f;
+        // the metadata last: if the data stays, the file still counts as waiting
+        if ((QFile::exists(data) && !QFile::remove(data)) || !QFile::remove(meta)) {
+            setError(QStringLiteral("„%1“ ließ sich nicht verwerfen").arg(f));
+            continue;
+        }
+        actionLog(QStringLiteral("discarded waiting upload %1/%2 (by the user)").arg(name, f));
+    }
+    rebuild();
 }
 
 void RcloneManager::rebuild()
@@ -909,7 +955,9 @@ void RcloneManager::rebuild()
         e[QStringLiteral("uploadsInProgress")] = s.value(QStringLiteral("uploadsInProgress")).toInt();
         e[QStringLiteral("erroredFiles")] = countFailed(s);
         e[QStringLiteral("waitingUnmount")] = m_unmountWhenDone.contains(name);
-        e[QStringLiteral("cachePending")] = mounted ? 0 : dirtyFilesInCache(name);
+        const QStringList waiting = mounted ? QStringList() : dirtyFileNames(name);
+        e[QStringLiteral("cachePending")] = waiting.size();
+        e[QStringLiteral("waitingFiles")] = waiting;
         list << e;
     }
     if (list != m_remotes) {
@@ -951,7 +999,8 @@ void RcloneManager::updateAutostartUnit()
     for (const QString& g : m_settings.childGroups())
         any = any || m_settings.value(g + QStringLiteral("/autoMount"), false).toBool();
     m_settings.endGroup();
-    runSystemctl({ QStringLiteral("--user"), any ? QStringLiteral("enable") : QStringLiteral("disable"),
+    // --no-reload: only the link for the next login matters, see pingThenStart()
+    runSystemctl({ QStringLiteral("--user"), QStringLiteral("--no-reload"), any ? QStringLiteral("enable") : QStringLiteral("disable"),
                    Paths::autoMountUnit() },
                  [this, any](int code) {
                      if (code != 0)
