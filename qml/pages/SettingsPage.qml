@@ -11,6 +11,13 @@ Page {
         anchors.fill: parent
         contentHeight: column.height + Theme.paddingLarge
 
+        PullDownMenu {
+            MenuItem {
+                text: "Über Fernablage"
+                onClicked: pageStack.push(Qt.resolvedUrl("AboutPage.qml"))
+            }
+        }
+
         Column {
             id: column
             width: parent.width
@@ -102,7 +109,7 @@ Page {
                       + "Geschriebene Dateien gehen zuerst in den Zwischenspeicher der App und werden direkt danach hochgeladen. "
                       + "„Trennen“ wartet, bis alles oben ist. Was beim Trennen noch nicht oben war, bleibt im Zwischenspeicher "
                       + "und wird beim nächsten Einbinden hochgeladen.\n\n"
-                      + "Die Zugangsdaten in ~/.local/share/harbour-fernablage/rclone.conf sind mit rclones Konfigurations-"
+                      + "Die Zugangsdaten in ~/.local/share/io.github.trullof/harbour-fernablage/rclone.conf sind mit rclones Konfigurations-"
                       + "verschlüsselung geschützt. Der Schlüssel liegt nur in Sailfish Secrets und ist nach dem ersten "
                       + "Entsperren des Telefons verfügbar. Geht er verloren (z. B. Telefon zurückgesetzt), "
                       + "müssen die Verbindungen neu angelegt werden."

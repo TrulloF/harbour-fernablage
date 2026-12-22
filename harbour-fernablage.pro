@@ -1,6 +1,12 @@
 TARGET = harbour-fernablage
 
 CONFIG += sailfishapp c++11
+
+# The version lives only in the spec (Version:). qmake runs in the build
+# engine, so it can read the spec from the source tree (shown on the About page).
+APP_VERSION = $$system("grep -m1 '^Version:' $$_PRO_FILE_PWD_/rpm/harbour-fernablage.spec | tr -s ' ' | cut -d' ' -f2 | tr -cd '[:alnum:].'")
+isEmpty(APP_VERSION): error("Could not read Version: from rpm/harbour-fernablage.spec")
+DEFINES += APP_VERSION=\\\"$$APP_VERSION\\\"
 # gui-private for QZipReader (unpacks the rclone download)
 QT += quick network gui-private dbus
 

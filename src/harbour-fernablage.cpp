@@ -10,7 +10,10 @@
 #include <QtQml>
 #include <sys/stat.h>
 #include <QDateTime>
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QProcess>
 #include "paths.h"
 
 // automount runs without a terminal and the journal is not readable for the
@@ -41,10 +44,42 @@ static QObject* managerProvider(QQmlEngine*, QJSEngine*)
     return s_manager;
 }
 
+// One-time move into our common folder layout (github/CLAUDE.md, "Folders"):
+// ~/.config, ~/.local/share and ~/.cache/io.github.trullof/<app>. Only while
+// the new place is still free, so a newer state is never overwritten.
+static bool moveOnce(const QString& from, const QString& to)
+{
+    if (!QFileInfo::exists(from) || QFileInfo::exists(to))
+        return false;
+    QDir().mkpath(QFileInfo(to).absolutePath());
+    if (!QDir().rename(from, to)) {
+        qWarning("Could not move %s to %s", qPrintable(from), qPrintable(to));
+        return false;
+    }
+    return true;
+}
+
+// Up to 0.1.20 everything was in ~/.local/share/harbour-fernablage, the
+// settings too (fernablage.ini). The rclone service holds the mounts with its
+// config and cache there, so it is stopped first; the app or the automount
+// starts it again with the new paths.
+static void migrateFolders()
+{
+    if (!QFileInfo(Paths::oldDataDir()).isDir() || QFileInfo::exists(Paths::dataDir()))
+        return;
+    QProcess::execute(QStringLiteral("systemctl"), { QStringLiteral("--user"), QStringLiteral("stop"), Paths::unitName() });
+    if (!moveOnce(Paths::oldDataDir(), Paths::dataDir()))
+        return;
+    moveOnce(Paths::dataDir() + QStringLiteral("/fernablage.ini"), Paths::settingsFile());
+    // the unit file in the RPM changed with the paths
+    QProcess::execute(QStringLiteral("systemctl"), { QStringLiteral("--user"), QStringLiteral("daemon-reload") });
+}
+
 Q_DECL_EXPORT int main(int argc, char* argv[])
 {
     // the launcher hands the app umask 0: keep keys, config and cache private
     umask(077);
+    migrateFolders();
 
     if (qgetenv("FERNABLAGE_AUTOMOUNT") == "1") {
         // Run by harbour-fernablage-automount.service after login, without a
@@ -81,6 +116,8 @@ Q_DECL_EXPORT int main(int argc, char* argv[])
     }
 
     QScopedPointer<QGuiApplication> app(SailfishApp::application(argc, argv));
+    app->setOrganizationName(QStringLiteral("io.github.trullof"));
+    app->setApplicationName(QStringLiteral("harbour-fernablage"));
     s_installer = new RcloneInstaller(app.data());
     s_manager = new RcloneManager(s_installer, app.data());
     qmlRegisterSingletonType<RcloneInstaller>("harbour.fernablage", 1, 0, "Installer", installerProvider);
@@ -90,6 +127,7 @@ Q_DECL_EXPORT int main(int argc, char* argv[])
     QObject::connect(app.data(), &QCoreApplication::aboutToQuit, s_manager, &RcloneManager::shutdown);
 
     QScopedPointer<QQuickView> view(SailfishApp::createView());
+    view->rootContext()->setContextProperty(QStringLiteral("appVersion"), QStringLiteral(APP_VERSION));
     view->setSource(SailfishApp::pathToMainQml());
     view->show();
     return app->exec();
