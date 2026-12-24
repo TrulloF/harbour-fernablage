@@ -17,3 +17,6 @@ documentation.list
 
 # Local notes for Claude Code, not published
 CLAUDE.md
+
+# Built by lrelease
+translations/*.qm

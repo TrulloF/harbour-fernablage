@@ -10,37 +10,37 @@ Dialog {
     readonly property bool isNew: !remote
 
     readonly property var types: ["sftp", "smb", "webdav", "ftp", "onedrive", "drive", "dropbox"]
-    readonly property var typeNames: ["SFTP (SSH)", "SMB (Windows, Samba, NAS)", "WebDAV / Nextcloud",
-                                      "FTP / FTPS", "OneDrive", "Google Drive", "Dropbox"]
+    readonly property var typeNames: [qsTr("SFTP (SSH)"), qsTr("SMB (Windows, Samba, NAS)"), qsTr("WebDAV / Nextcloud"),
+                                      qsTr("FTP / FTPS"), "OneDrive", "Google Drive", "Dropbox"]
     property string type: remote ? remote.type : "sftp"
     readonly property bool isCloud: type === "onedrive" || type === "drive" || type === "dropbox"
 
     // rclone option name, label, kind: text | number | password | url
     function fieldsFor(t) {
         if (t === "sftp") return [
-            { key: "host", label: "Server", kind: "text", required: true, hint: "nas.local oder 192.168.178.20" },
-            { key: "port", label: "Port", kind: "number", hint: "22" },
-            { key: "user", label: "Benutzer", kind: "text" },
-            { key: "pass", label: "Passwort", kind: "password" },
-            { key: "key_file", label: "Schlüsseldatei (statt Passwort)", kind: "text", hint: "/home/defaultuser/.ssh/id_ed25519" }
+            { key: "host", label: qsTr("Server"), kind: "text", required: true, hint: qsTr("nas.local oder 192.168.178.20") },
+            { key: "port", label: qsTr("Port"), kind: "number", hint: "22" },
+            { key: "user", label: qsTr("Benutzer"), kind: "text" },
+            { key: "pass", label: qsTr("Passwort"), kind: "password" },
+            { key: "key_file", label: qsTr("Schlüsseldatei (statt Passwort)"), kind: "text", hint: "/home/defaultuser/.ssh/id_ed25519" }
         ]
         if (t === "smb") return [
-            { key: "host", label: "Server", kind: "text", required: true, hint: "fritz.box oder 192.168.178.1" },
-            { key: "port", label: "Port", kind: "number", hint: "445" },
-            { key: "user", label: "Benutzer", kind: "text" },
-            { key: "pass", label: "Passwort", kind: "password" },
-            { key: "domain", label: "Domäne", kind: "text", hint: "WORKGROUP" }
+            { key: "host", label: qsTr("Server"), kind: "text", required: true, hint: qsTr("fritz.box oder 192.168.178.1") },
+            { key: "port", label: qsTr("Port"), kind: "number", hint: "445" },
+            { key: "user", label: qsTr("Benutzer"), kind: "text" },
+            { key: "pass", label: qsTr("Passwort"), kind: "password" },
+            { key: "domain", label: qsTr("Domäne"), kind: "text", hint: "WORKGROUP" }
         ]
         if (t === "webdav") return [
-            { key: "url", label: "Adresse", kind: "url", required: true, hint: "https://cloud.example.org/remote.php/dav/files/NAME" },
-            { key: "user", label: "Benutzer", kind: "text" },
-            { key: "pass", label: "Passwort / App-Passwort", kind: "password" }
+            { key: "url", label: qsTr("Adresse"), kind: "url", required: true, hint: "https://cloud.example.org/remote.php/dav/files/NAME" },
+            { key: "user", label: qsTr("Benutzer"), kind: "text" },
+            { key: "pass", label: qsTr("Passwort / App-Passwort"), kind: "password" }
         ]
         if (t === "ftp") return [
-            { key: "host", label: "Server", kind: "text", required: true, hint: "fritz.box" },
-            { key: "port", label: "Port", kind: "number", hint: "21" },
-            { key: "user", label: "Benutzer", kind: "text" },
-            { key: "pass", label: "Passwort", kind: "password" }
+            { key: "host", label: qsTr("Server"), kind: "text", required: true, hint: "fritz.box" },
+            { key: "port", label: qsTr("Port"), kind: "number", hint: "21" },
+            { key: "user", label: qsTr("Benutzer"), kind: "text" },
+            { key: "pass", label: qsTr("Passwort"), kind: "password" }
         ]
         return []
     }
@@ -91,13 +91,13 @@ Dialog {
     Connections {
         target: Rclone
         onAuthUrl: {
-            dialog.authMessage = "Im Browser anmelden und rclone erlauben. Danach hierher zurückkehren."
+            dialog.authMessage = qsTr("Im Browser anmelden und rclone erlauben. Danach hierher zurückkehren.")
             Qt.openUrlExternally(url)
         }
         onAuthToken: {
             dialog.token = token
             dialog.authState = "ok"
-            dialog.authMessage = "Anmeldung erfolgreich."
+            dialog.authMessage = qsTr("Anmeldung erfolgreich.")
         }
         onAuthFailed: {
             dialog.authState = "failed"
@@ -162,13 +162,13 @@ Dialog {
             width: parent.width
 
             DialogHeader {
-                title: dialog.isNew ? "Neue Verbindung" : dialog.remote.name
-                acceptText: "Speichern"
+                title: dialog.isNew ? qsTr("Neue Verbindung") : dialog.remote.name
+                acceptText: qsTr("Speichern")
             }
 
             ComboBox {
                 visible: dialog.isNew
-                label: "Art"
+                label: qsTr("Art")
                 currentIndex: dialog.types.indexOf(dialog.type)
                 menu: ContextMenu {
                     Repeater {
@@ -184,11 +184,11 @@ Dialog {
                 width: parent.width
                 readOnly: !dialog.isNew
                 text: dialog.remote ? dialog.remote.name : ""
-                label: dialog.isNew ? "Name (wird zum Ordnernamen)" : "Name"
-                placeholderText: "Name, z. B. NAS"
+                label: dialog.isNew ? qsTr("Name (wird zum Ordnernamen)") : qsTr("Name")
+                placeholderText: qsTr("Name, z. B. NAS")
                 inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
                 description: text !== "" && !Rclone.isValidName(text.trim())
-                             ? "Nur Buchstaben, Ziffern, _ . - (keine Leerzeichen)"
+                             ? qsTr("Nur Buchstaben, Ziffern, _ . - (keine Leerzeichen)")
                              : Rclone.mountPointFor(text.trim() || "…").replace(/^\/home\/[^/]+/, "~")
                 EnterKey.iconSource: "image://theme/icon-m-enter-next"
                 EnterKey.onClicked: dialog.focusField(0)
@@ -215,7 +215,7 @@ Dialog {
                         id: textComp
                         TextField {
                             width: parent ? parent.width : 0
-                            label: modelData.label + (modelData.required ? "" : " (optional)")
+                            label: modelData.label + (modelData.required ? "" : qsTr(" (optional)"))
                             placeholderText: modelData.hint || modelData.label
                             text: dialog.param(modelData.key)
                             inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
@@ -231,7 +231,7 @@ Dialog {
                             width: parent ? parent.width : 0
                             label: modelData.label
                             placeholderText: dialog.remote && dialog.remote.hasPassword
-                                             ? "unverändert lassen" : modelData.label
+                                             ? qsTr("unverändert lassen") : modelData.label
                             EnterKey.iconSource: "image://theme/icon-m-enter-next"
                             EnterKey.onClicked: dialog.focusField(fieldIndex + 1)
                         }
@@ -242,39 +242,39 @@ Dialog {
             ComboBox {
                 id: vendorBox
                 visible: dialog.type === "webdav"
-                label: "Server-Art"
+                label: qsTr("Server-Art")
                 currentIndex: Math.max(0, ["nextcloud", "owncloud", "sharepoint", "other"].indexOf(dialog.param("vendor") || "nextcloud"))
                 menu: ContextMenu {
                     MenuItem { text: "Nextcloud" }
                     MenuItem { text: "ownCloud" }
-                    MenuItem { text: "SharePoint" }
-                    MenuItem { text: "Anderer" }
+                    MenuItem { text: qsTr("SharePoint") }
+                    MenuItem { text: qsTr("Anderer") }
                 }
             }
 
             ComboBox {
                 id: tlsBox
                 visible: dialog.type === "ftp"
-                label: "Verschlüsselung"
+                label: qsTr("Verschlüsselung")
                 currentIndex: dialog.param("tls") === "true" ? 2 : dialog.param("explicit_tls") === "true" || dialog.isNew ? 1 : 0
                 menu: ContextMenu {
-                    MenuItem { text: "Keine (unsicher)" }
-                    MenuItem { text: "Explizites TLS (FTPES)" }
-                    MenuItem { text: "Implizites TLS (FTPS, Port 990)" }
+                    MenuItem { text: qsTr("Keine (unsicher)") }
+                    MenuItem { text: qsTr("Explizites TLS (FTPES)") }
+                    MenuItem { text: qsTr("Implizites TLS (FTPS, Port 990)") }
                 }
             }
             TextSwitch {
                 id: certSwitch
                 visible: dialog.type === "ftp" && tlsBox.currentIndex > 0
-                text: "Zertifikat nicht prüfen"
-                description: "Für Router und NAS mit selbst ausgestelltem Zertifikat"
+                text: qsTr("Zertifikat nicht prüfen")
+                description: qsTr("Für Router und NAS mit selbst ausgestelltem Zertifikat")
                 checked: dialog.param("no_check_certificate") === "true"
             }
             TextSwitch {
                 id: tls12Switch
                 visible: dialog.type === "ftp" && tlsBox.currentIndex > 0
-                text: "Höchstens TLS 1.2"
-                description: "Mit TLS 1.3 bleiben Uploads zur Fritz!Box hängen"
+                text: qsTr("Höchstens TLS 1.2")
+                description: qsTr("Mit TLS 1.3 bleiben Uploads zur Fritz!Box hängen")
                 checked: dialog.param("disable_tls13") !== "false"
             }
 
@@ -291,12 +291,12 @@ Dialog {
                     font.pixelSize: Theme.fontSizeSmall
                     color: Theme.highlightColor
                     text: !dialog.isNew && dialog.remote.hasToken && dialog.token === ""
-                          ? "Angemeldet. Neu anmelden nur, wenn die Verbindung nicht mehr geht."
-                          : "Die Anmeldung läuft im Browser. rclone wartet auf dem Telefon auf die Rückmeldung."
+                          ? qsTr("Angemeldet. Neu anmelden nur, wenn die Verbindung nicht mehr geht.")
+                          : qsTr("Die Anmeldung läuft im Browser. rclone wartet auf dem Telefon auf die Rückmeldung.")
                 }
                 Button {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: Rclone.authorizing ? "Abbrechen" : "Im Browser anmelden"
+                    text: Rclone.authorizing ? qsTr("Abbrechen") : qsTr("Im Browser anmelden")
                     onClicked: {
                         if (Rclone.authorizing) {
                             Rclone.cancelAuthorize()
@@ -304,7 +304,7 @@ Dialog {
                             dialog.authMessage = ""
                         } else {
                             dialog.authState = "waiting"
-                            dialog.authMessage = "Starte Anmeldung …"
+                            dialog.authMessage = qsTr("Starte Anmeldung …")
                             Rclone.startAuthorize(dialog.type)
                         }
                     }
@@ -320,21 +320,21 @@ Dialog {
                 }
                 TextArea {
                     width: parent.width
-                    label: "Oder Token einfügen"
-                    placeholderText: "Token von „rclone authorize " + dialog.type + "“ am PC"
+                    label: qsTr("Oder Token einfügen")
+                    placeholderText: qsTr("Token von „rclone authorize %1“ am PC").arg(dialog.type)
                     font.pixelSize: Theme.fontSizeExtraSmall
                     text: dialog.token
                     onTextChanged: if (text.trim() !== dialog.token) dialog.token = text.trim()
                 }
             }
 
-            SectionHeader { text: "Einbinden" }
+            SectionHeader { text: qsTr("Einbinden") }
 
             TextField {
                 id: subPathField
                 width: parent.width
-                label: "Unterordner auf dem Server (optional)"
-                placeholderText: dialog.type === "smb" ? "Freigabe/Ordner, leer = alle Freigaben" : "leer = Hauptordner"
+                label: qsTr("Unterordner auf dem Server (optional)")
+                placeholderText: dialog.type === "smb" ? qsTr("Freigabe/Ordner, leer = alle Freigaben") : qsTr("leer = Hauptordner")
                 text: dialog.remote ? dialog.remote.subPath : ""
                 inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
                 EnterKey.iconSource: "image://theme/icon-m-enter-close"
@@ -343,46 +343,45 @@ Dialog {
 
             ComboBox {
                 id: cacheBox
-                label: "Zwischenspeicher"
+                label: qsTr("Zwischenspeicher")
                 currentIndex: Math.max(0, ["writes", "full", "off"].indexOf(dialog.remote ? dialog.remote.cacheMode : "writes"))
                 description: [
-                    "Geschriebene Dateien landen erst auf dem Telefon und werden sofort danach hochgeladen. Alle Apps können schreiben.",
-                    "Auch gelesene Dateien werden zwischengespeichert: gut für Videos und Musik, braucht Platz.",
-                    "Alles geht direkt zum Server. Manche Apps können dann nicht speichern."
+                    qsTr("Geschriebene Dateien landen erst auf dem Telefon und werden sofort danach hochgeladen. Alle Apps können schreiben."),
+                    qsTr("Auch gelesene Dateien werden zwischengespeichert: gut für Videos und Musik, braucht Platz."),
+                    qsTr("Alles geht direkt zum Server. Manche Apps können dann nicht speichern.")
                 ][currentIndex]
                 menu: ContextMenu {
-                    MenuItem { text: "Beim Schreiben (empfohlen)" }
-                    MenuItem { text: "Vollständig" }
-                    MenuItem { text: "Aus" }
+                    MenuItem { text: qsTr("Beim Schreiben (empfohlen)") }
+                    MenuItem { text: qsTr("Vollständig") }
+                    MenuItem { text: qsTr("Aus") }
                 }
             }
 
             ComboBox {
                 id: dirCacheBox
-                label: "Ordnerlisten merken"
+                label: qsTr("Ordnerlisten merken")
                 currentIndex: Math.max(0, ["1m", "15m", "1h"].indexOf(dialog.remote ? dialog.remote.dirCacheTime : "1m"))
                 description: currentIndex === 0
-                             ? "Änderungen auf dem Server erscheinen nach spätestens einer Minute."
-                             : "Schon geöffnete Ordner erscheinen sofort, auch wenn eine Festplatte am Router schläft. "
-                               + "Änderungen, die andere auf dem Server machen, erscheinen erst nach dieser Zeit."
+                             ? qsTr("Änderungen auf dem Server erscheinen nach spätestens einer Minute.")
+                             : qsTr("Schon geöffnete Ordner erscheinen sofort, auch wenn eine Festplatte am Router schläft. Änderungen, die andere auf dem Server machen, erscheinen erst nach dieser Zeit.")
                 menu: ContextMenu {
-                    MenuItem { text: "1 Minute" }
-                    MenuItem { text: "15 Minuten" }
-                    MenuItem { text: "1 Stunde" }
+                    MenuItem { text: qsTr("1 Minute") }
+                    MenuItem { text: qsTr("15 Minuten") }
+                    MenuItem { text: qsTr("1 Stunde") }
                 }
             }
 
             TextSwitch {
                 id: autoMountSwitch
-                text: "Beim Start einbinden"
-                description: "Nach dem ersten Entsperren des Telefons, sobald das Netz da ist"
+                text: qsTr("Beim Start einbinden")
+                description: qsTr("Nach dem ersten Entsperren des Telefons, sobald das Netz da ist")
                 checked: dialog.remote ? dialog.remote.autoMount : false
             }
 
             TextSwitch {
                 id: readOnlySwitch
-                text: "Nur lesen"
-                description: "Schützt die Dateien auf dem Server vor Änderungen und Löschen"
+                text: qsTr("Nur lesen")
+                description: qsTr("Schützt die Dateien auf dem Server vor Änderungen und Löschen")
                 checked: dialog.remote ? dialog.remote.readOnly : false
             }
         }

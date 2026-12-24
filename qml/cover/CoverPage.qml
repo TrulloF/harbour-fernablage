@@ -20,9 +20,9 @@ CoverBackground {
             horizontalAlignment: Text.AlignHCenter
             font.pixelSize: Theme.fontSizeSmall
             wrapMode: Text.WordWrap
-            text: !Rclone.daemonRunning ? "Dienst aus"
-                : Rclone.mountedCount === 0 ? "Nichts eingebunden"
-                : Rclone.mountedCount + " eingebunden"
+            text: !Rclone.daemonRunning ? qsTr("Dienst aus")
+                : Rclone.mountedCount === 0 ? qsTr("Nichts eingebunden")
+                : qsTr("%1 eingebunden").arg(Rclone.mountedCount)
         }
 
         Label {
@@ -31,7 +31,7 @@ CoverBackground {
             visible: Rclone.pendingUploads > 0
             font.pixelSize: Theme.fontSizeExtraSmall
             color: Theme.secondaryHighlightColor
-            text: Rclone.pendingUploads + " Uploads laufen"
+            text: qsTr("%1 Uploads laufen").arg(Rclone.pendingUploads)
         }
 
         Label {
@@ -40,7 +40,7 @@ CoverBackground {
             visible: Rclone.failedUploads > 0
             font.pixelSize: Theme.fontSizeExtraSmall
             color: Theme.errorColor
-            text: Rclone.failedUploads + " Uploads fehlgeschlagen"
+            text: qsTr("%1 Uploads fehlgeschlagen").arg(Rclone.failedUploads)
         }
     }
 }

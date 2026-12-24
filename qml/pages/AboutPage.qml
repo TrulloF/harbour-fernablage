@@ -16,7 +16,7 @@ Page {
             width: parent.width
             spacing: Theme.paddingLarge
 
-            PageHeader { title: "Über Fernablage" }
+            PageHeader { title: qsTr("Über Fernablage") }
 
             Image {
                 anchors.horizontalCenter: parent.horizontalCenter
@@ -37,7 +37,7 @@ Page {
                 width: parent.width - 2 * x
                 wrapMode: Text.Wrap
                 color: Theme.highlightColor
-                text: "Bindet Netzwerk- und Cloud-Speicher als normale Ordner ein, damit jede App sie nutzen kann: SFTP, SMB, WebDAV/Nextcloud, FTP/FTPS, OneDrive, Google Drive und Dropbox."
+                text: qsTr("Bindet Netzwerk- und Cloud-Speicher als normale Ordner ein, damit jede App sie nutzen kann: SFTP, SMB, WebDAV/Nextcloud, FTP/FTPS, OneDrive, Google Drive und Dropbox.")
             }
 
             Label {
@@ -46,7 +46,7 @@ Page {
                 wrapMode: Text.Wrap
                 font.pixelSize: Theme.fontSizeSmall
                 color: Theme.secondaryHighlightColor
-                text: "Die Zugangsdaten sind mit rclones Konfigurationsverschlüsselung geschützt, der Schlüssel liegt nur in Sailfish Secrets."
+                text: qsTr("Die Zugangsdaten sind mit rclones Konfigurationsverschlüsselung geschützt, der Schlüssel liegt nur in Sailfish Secrets.")
             }
 
             Label {
@@ -55,7 +55,7 @@ Page {
                 wrapMode: Text.Wrap
                 font.pixelSize: Theme.fontSizeSmall
                 color: Theme.secondaryColor
-                text: "Lizenz: MIT\nBenutzt rclone" + (Rclone.version ? " " + Rclone.version : "") + " (MIT-Lizenz)."
+                text: qsTr("Lizenz: MIT\nBenutzt %1 (MIT-Lizenz).").arg(Rclone.version ? "rclone " + Rclone.version : "rclone")
             }
         }
 

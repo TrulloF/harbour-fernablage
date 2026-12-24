@@ -1,4 +1,5 @@
 #include "rcclient.h"
+#include <QCoreApplication>
 
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -23,7 +24,7 @@ void RcClient::setEndpoint(int port, const QString& user, const QString& pass)
 void RcClient::call(const QString& method, const QVariantMap& params, Callback cb, int timeoutMs)
 {
     if (m_port <= 0) {
-        cb(QVariantMap(), QStringLiteral("Dienst nicht eingerichtet"));
+        cb(QVariantMap(), QCoreApplication::translate("RcClient", "Dienst nicht eingerichtet"));
         return;
     }
     QNetworkRequest req(QUrl(QStringLiteral("http://127.0.0.1:%1/%2").arg(m_port).arg(method)));
@@ -49,7 +50,7 @@ void RcClient::call(const QString& method, const QVariantMap& params, Callback c
             QString err = map.value(QStringLiteral("error")).toString();
             if (err.isEmpty())
                 err = reply->error() == QNetworkReply::OperationCanceledError
-                    ? QStringLiteral("Zeitüberschreitung bei %1").arg(method)
+                    ? QCoreApplication::translate("RcClient", "Zeitüberschreitung bei %1").arg(method)
                     : reply->errorString();
             cb(map, err);
             return;

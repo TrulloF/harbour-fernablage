@@ -30,12 +30,12 @@ Page {
             page.testText = message
         }
         onAboutResult: if (name === page.name) {
-            if (!ok) { page.aboutText = "nicht verfügbar"; return }
+            if (!ok) { page.aboutText = qsTr("nicht verfügbar"); return }
             var parts = []
-            if (used >= 0) parts.push(app.formatBytes(used) + " belegt")
-            if (free >= 0) parts.push(app.formatBytes(free) + " frei")
-            if (total >= 0) parts.push("von " + app.formatBytes(total))
-            page.aboutText = parts.length ? parts.join(", ") : "nicht verfügbar"
+            if (used >= 0) parts.push(qsTr("%1 belegt").arg(app.formatBytes(used)))
+            if (free >= 0) parts.push(qsTr("%1 frei").arg(app.formatBytes(free)))
+            if (total >= 0) parts.push(qsTr("von %1").arg(app.formatBytes(total)))
+            page.aboutText = parts.length ? parts.join(", ") : qsTr("nicht verfügbar")
         }
     }
 
@@ -48,18 +48,18 @@ Page {
         PullDownMenu {
             visible: !!page.r
             MenuItem {
-                text: "Löschen"
+                text: qsTr("Löschen")
                 enabled: !!page.r && !page.r.mounted && page.r.cachePending === 0
                 onClicked: pageStack.push(Qt.resolvedUrl("DeleteDialog.qml"), { name: page.name })
             }
             MenuItem {
-                text: "Bearbeiten"
+                text: qsTr("Bearbeiten")
                 onClicked: pageStack.push(Qt.resolvedUrl("EditRemoteDialog.qml"), { remote: page.r })
             }
             MenuItem {
                 visible: !!page.r && page.r.mounted
                 enabled: !!page.r && !page.r.busy && page.r.warmText === ""
-                text: "Ordner neu einlesen"
+                text: qsTr("Ordner neu einlesen")
                 onClicked: Rclone.rereadFolders(page.name)
             }
         }
@@ -76,7 +76,7 @@ Page {
             }
 
             TextSwitch {
-                text: "Eingebunden"
+                text: qsTr("Eingebunden")
                 description: page.r ? app.statusText(page.r) : ""
                 automaticCheck: false
                 checked: !!page.r && page.r.mounted
@@ -91,8 +91,8 @@ Page {
             }
 
             TextSwitch {
-                text: "Beim Start einbinden"
-                description: "Nach dem ersten Entsperren des Telefons, sobald das Netz da ist"
+                text: qsTr("Beim Start einbinden")
+                description: qsTr("Nach dem ersten Entsperren des Telefons, sobald das Netz da ist")
                 automaticCheck: false
                 checked: !!page.r && page.r.autoMount
                 onClicked: if (page.r) Rclone.setAutoMount(page.name, !page.r.autoMount)
@@ -113,31 +113,31 @@ Page {
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: Theme.buttonWidthLarge
                 enabled: !!page.r && !page.r.busy
-                text: "Neuen Serverschlüssel annehmen"
+                text: qsTr("Neuen Serverschlüssel annehmen")
                 onClicked: { page.testText = ""; Rclone.trustHostKey(page.name) }
             }
 
             Button {
                 visible: !!page.r && page.r.mounted
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: "Ordner öffnen"
+                text: qsTr("Ordner öffnen")
                 onClicked: Rclone.openFolder(page.name)
             }
 
-            SectionHeader { text: "Uploads" ; visible: !!page.r && page.r.mounted }
+            SectionHeader { text: qsTr("Uploads") ; visible: !!page.r && page.r.mounted }
             DetailItem {
                 visible: !!page.r && page.r.mounted
-                label: "Laufen gerade"
+                label: qsTr("Laufen gerade")
                 value: page.r ? page.r.uploadsInProgress : 0
             }
             DetailItem {
                 visible: !!page.r && page.r.mounted
-                label: "Warten"
+                label: qsTr("Warten")
                 value: page.r ? page.r.uploadsQueued : 0
             }
             DetailItem {
                 visible: !!page.r && page.r.mounted
-                label: "Fehlgeschlagen"
+                label: qsTr("Fehlgeschlagen")
                 value: page.r ? page.r.erroredFiles : 0
             }
             Label {
@@ -148,7 +148,7 @@ Page {
                 wrapMode: Text.WordWrap
                 font.pixelSize: Theme.fontSizeExtraSmall
                 color: Theme.secondaryHighlightColor
-                text: "Bleibt ein Upload hängen: „Sofort trennen“, danach lässt er sich hier verwerfen."
+                text: qsTr("Bleibt ein Upload hängen: „Sofort trennen“, danach lässt er sich hier verwerfen.")
             }
             Label {
                 visible: !!page.r && !page.r.mounted && page.r.cachePending > 0
@@ -157,68 +157,68 @@ Page {
                 wrapMode: Text.WordWrap
                 font.pixelSize: Theme.fontSizeSmall
                 color: Theme.errorColor
-                text: page.r ? "Noch nicht auf dem Server, nur im Zwischenspeicher:\n"
+                text: page.r ? qsTr("Noch nicht auf dem Server, nur im Zwischenspeicher:\n")
                                + page.r.waitingFiles.slice(0, 10).join("\n")
-                               + (page.r.cachePending > 10 ? "\n… und " + (page.r.cachePending - 10) + " weitere" : "")
-                               + "\nEinbinden, damit rclone sie hochlädt." : ""
+                               + (page.r.cachePending > 10 ? "\n" + qsTr("… und %1 weitere").arg(page.r.cachePending - 10) : "")
+                               + "\n" + qsTr("Einbinden, damit rclone sie hochlädt.") : ""
             }
             Button {
                 visible: !!page.r && !page.r.mounted && page.r.cachePending > 0
                 enabled: !!page.r && !page.r.busy
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: "Verwerfen …"
+                text: qsTr("Verwerfen …")
                 onClicked: pageStack.push(Qt.resolvedUrl("DiscardDialog.qml"),
                                           { name: page.name, files: page.r.waitingFiles })
             }
 
-            SectionHeader { text: "Verbindung" }
+            SectionHeader { text: qsTr("Verbindung") }
             DetailItem {
                 visible: !!page.r && page.r.server !== ""
-                label: page.r && page.r.type === "webdav" ? "Adresse" : "Server"
+                label: page.r && page.r.type === "webdav" ? qsTr("Adresse") : qsTr("Server")
                 value: page.r ? page.r.server : ""
             }
             DetailItem {
                 visible: !!page.r && page.r.hostKey !== ""
-                label: "Serverschlüssel"
+                label: qsTr("Serverschlüssel")
                 value: page.r ? page.r.hostKey : ""
             }
             DetailItem {
                 visible: !!page.r && page.r.user !== ""
-                label: "Benutzer"
+                label: qsTr("Benutzer")
                 value: page.r ? page.r.user : ""
             }
             DetailItem {
                 visible: !!page.r && page.r.subPath !== ""
-                label: "Unterordner"
+                label: qsTr("Unterordner")
                 value: page.r ? page.r.subPath : ""
             }
             DetailItem {
-                label: "Ordner auf dem Telefon"
+                label: qsTr("Ordner auf dem Telefon")
                 value: page.r ? page.r.mountPoint.replace(/^\/home\/[^/]+/, "~") : ""
             }
             DetailItem {
-                label: "Zwischenspeicher"
+                label: qsTr("Zwischenspeicher")
                 value: !page.r ? "" : page.r.cacheMode === "off" ? "aus"
-                     : page.r.cacheMode === "full" ? "vollständig" : "beim Schreiben"
+                     : page.r.cacheMode === "full" ? qsTr("vollständig") : qsTr("beim Schreiben")
             }
             DetailItem {
-                label: "Ordnerlisten merken"
-                value: !page.r ? "" : page.r.dirCacheTime === "1h" ? "1 Stunde"
-                     : page.r.dirCacheTime === "15m" ? "15 Minuten" : "1 Minute"
+                label: qsTr("Ordnerlisten merken")
+                value: !page.r ? "" : page.r.dirCacheTime === "1h" ? qsTr("1 Stunde")
+                     : page.r.dirCacheTime === "15m" ? qsTr("15 Minuten") : qsTr("1 Minute")
             }
             DetailItem {
                 visible: !!page.r && page.r.readOnly
-                label: "Zugriff"
-                value: "nur lesen"
+                label: qsTr("Zugriff")
+                value: qsTr("nur lesen")
             }
             DetailItem {
-                label: "Speicherplatz"
+                label: qsTr("Speicherplatz")
                 value: page.aboutText || "…"
             }
 
             Button {
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: page.testing ? "Teste …" : "Verbindung testen"
+                text: page.testing ? qsTr("Teste …") : qsTr("Verbindung testen")
                 enabled: !page.testing && Rclone.daemonRunning
                 onClicked: {
                     page.testing = true

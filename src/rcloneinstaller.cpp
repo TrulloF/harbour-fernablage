@@ -1,4 +1,5 @@
 #include "rcloneinstaller.h"
+#include <QCoreApplication>
 #include "paths.h"
 
 #include <QCryptographicHash>
@@ -77,7 +78,7 @@ void RcloneInstaller::install()
 
 void RcloneInstaller::fetchVersion(bool thenInstall)
 {
-    setStatus(QStringLiteral("Suche aktuelle Version …"));
+    setStatus(QCoreApplication::translate("RcloneInstaller", "Suche aktuelle Version …"));
     m_nam.setNetworkAccessible(QNetworkAccessManager::Accessible);
     QNetworkRequest req(QUrl(QString::fromLatin1(kBase) + QStringLiteral("version.txt")));
     req.setAttribute(QNetworkRequest::FollowRedirectsAttribute, true);
@@ -87,7 +88,7 @@ void RcloneInstaller::fetchVersion(bool thenInstall)
         reply->deleteLater();
         if (reply->error() != QNetworkReply::NoError) {
             if (thenInstall)
-                fail(QStringLiteral("Versionsabfrage fehlgeschlagen: %1").arg(reply->errorString()));
+                fail(QCoreApplication::translate("RcloneInstaller", "Versionsabfrage fehlgeschlagen: %1").arg(reply->errorString()));
             else
                 setStatus(QString());
             return;
@@ -97,7 +98,7 @@ void RcloneInstaller::fetchVersion(bool thenInstall)
                                               .match(QString::fromUtf8(reply->readAll()));
         if (!m.hasMatch()) {
             if (thenInstall)
-                fail(QStringLiteral("Unbekanntes Versionsformat"));
+                fail(QCoreApplication::translate("RcloneInstaller", "Unbekanntes Versionsformat"));
             return;
         }
         m_latest = m.captured(1);
@@ -113,7 +114,7 @@ void RcloneInstaller::fetchVersion(bool thenInstall)
 
 void RcloneInstaller::fetchSums()
 {
-    setStatus(QStringLiteral("Lade Prüfsummen für %1 …").arg(m_version));
+    setStatus(QCoreApplication::translate("RcloneInstaller", "Lade Prüfsummen für %1 …").arg(m_version));
     QNetworkRequest req(QUrl(QString::fromLatin1(kBase) + m_version + QStringLiteral("/SHA256SUMS")));
     req.setAttribute(QNetworkRequest::FollowRedirectsAttribute, true);
     m_reply = m_nam.get(req);
@@ -121,7 +122,7 @@ void RcloneInstaller::fetchSums()
     connect(reply, &QNetworkReply::finished, this, [this, reply]() {
         reply->deleteLater();
         if (reply->error() != QNetworkReply::NoError) {
-            fail(QStringLiteral("Prüfsummen nicht erreichbar: %1").arg(reply->errorString()));
+            fail(QCoreApplication::translate("RcloneInstaller", "Prüfsummen nicht erreichbar: %1").arg(reply->errorString()));
             return;
         }
         m_expectedSha.clear();
@@ -134,7 +135,7 @@ void RcloneInstaller::fetchSums()
             }
         }
         if (m_expectedSha.isEmpty()) {
-            fail(QStringLiteral("Keine Prüfsumme für %1 gefunden").arg(zipName()));
+            fail(QCoreApplication::translate("RcloneInstaller", "Keine Prüfsumme für %1 gefunden").arg(zipName()));
             return;
         }
         fetchZip();
@@ -146,10 +147,10 @@ void RcloneInstaller::fetchZip()
     QDir().mkpath(Paths::dataDir());
     m_zip.setFileName(Paths::dataDir() + QStringLiteral("/download.zip"));
     if (!m_zip.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        fail(QStringLiteral("Kann %1 nicht schreiben").arg(m_zip.fileName()));
+        fail(QCoreApplication::translate("RcloneInstaller", "Kann %1 nicht schreiben").arg(m_zip.fileName()));
         return;
     }
-    setStatus(QStringLiteral("Lade rclone %1 …").arg(m_version));
+    setStatus(QCoreApplication::translate("RcloneInstaller", "Lade rclone %1 …").arg(m_version));
     QNetworkRequest req(QUrl(QString::fromLatin1(kBase) + m_version + QLatin1Char('/') + zipName()));
     req.setAttribute(QNetworkRequest::FollowRedirectsAttribute, true);
     m_reply = m_nam.get(req);
@@ -165,8 +166,8 @@ void RcloneInstaller::fetchZip()
         reply->deleteLater();
         if (reply->error() != QNetworkReply::NoError) {
             fail(reply->error() == QNetworkReply::OperationCanceledError
-                     ? QStringLiteral("Abgebrochen")
-                     : QStringLiteral("Download fehlgeschlagen: %1").arg(reply->errorString()));
+                     ? QCoreApplication::translate("RcloneInstaller", "Abgebrochen")
+                     : QCoreApplication::translate("RcloneInstaller", "Download fehlgeschlagen: %1").arg(reply->errorString()));
             return;
         }
         m_zip.write(reply->readAll());
@@ -177,35 +178,35 @@ void RcloneInstaller::fetchZip()
 
 void RcloneInstaller::unpack()
 {
-    setStatus(QStringLiteral("Prüfe Download …"));
+    setStatus(QCoreApplication::translate("RcloneInstaller", "Prüfe Download …"));
     {
         QFile f(m_zip.fileName());
         if (!f.open(QIODevice::ReadOnly)) {
-            fail(QStringLiteral("Download nicht lesbar"));
+            fail(QCoreApplication::translate("RcloneInstaller", "Download nicht lesbar"));
             return;
         }
         QCryptographicHash hash(QCryptographicHash::Sha256);
         hash.addData(&f);
         if (hash.result().toHex() != m_expectedSha) {
-            fail(QStringLiteral("Prüfsumme stimmt nicht – Download verworfen"));
+            fail(QCoreApplication::translate("RcloneInstaller", "Prüfsumme stimmt nicht – Download verworfen"));
             return;
         }
     }
 
-    setStatus(QStringLiteral("Entpacke …"));
+    setStatus(QCoreApplication::translate("RcloneInstaller", "Entpacke …"));
     const QString entry = QStringLiteral("rclone-%1-linux-arm64/rclone").arg(m_version);
     QByteArray bin;
     {
         QZipReader zip(m_zip.fileName());
         if (!zip.isReadable()) {
-            fail(QStringLiteral("ZIP-Datei nicht lesbar"));
+            fail(QCoreApplication::translate("RcloneInstaller", "ZIP-Datei nicht lesbar"));
             return;
         }
         bin = zip.fileData(entry);
     }
     m_zip.remove();
     if (bin.size() < 1000000) {
-        fail(QStringLiteral("rclone fehlt im Archiv"));
+        fail(QCoreApplication::translate("RcloneInstaller", "rclone fehlt im Archiv"));
         return;
     }
 
@@ -213,7 +214,7 @@ void RcloneInstaller::unpack()
     QFile out(tmp);
     if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate) || out.write(bin) != bin.size()) {
         out.remove();
-        fail(QStringLiteral("Kann rclone nicht speichern (Speicher voll?)"));
+        fail(QCoreApplication::translate("RcloneInstaller", "Kann rclone nicht speichern (Speicher voll?)"));
         return;
     }
     out.close();
@@ -229,14 +230,14 @@ void RcloneInstaller::unpack()
         || !QString::fromUtf8(p.readAllStandardOutput()).startsWith(QStringLiteral("rclone ") + m_version)) {
         p.kill();
         QFile::remove(tmp);
-        fail(QStringLiteral("Das heruntergeladene rclone startet nicht"));
+        fail(QCoreApplication::translate("RcloneInstaller", "Das heruntergeladene rclone startet nicht"));
         return;
     }
 
     // a running rcd keeps the old file open: removing it is fine on Linux
     QFile::remove(Paths::rcloneBin());
     if (!QFile::rename(tmp, Paths::rcloneBin())) {
-        fail(QStringLiteral("Kann rclone nicht installieren"));
+        fail(QCoreApplication::translate("RcloneInstaller", "Kann rclone nicht installieren"));
         return;
     }
     QFile vf(Paths::versionFile());
@@ -244,7 +245,7 @@ void RcloneInstaller::unpack()
         vf.write(m_version.toUtf8());
 
     setProgress(1);
-    setStatus(QStringLiteral("rclone %1 installiert").arg(m_version));
+    setStatus(QCoreApplication::translate("RcloneInstaller", "rclone %1 installiert").arg(m_version));
     setRunning(false);
     emit finished(true, m_status, m_version);
 }

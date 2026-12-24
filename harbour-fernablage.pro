@@ -26,7 +26,8 @@ HEADERS += src/rcclient.h \
     src/rclonemanager.h \
     src/rcloneinstaller.h \
     src/paths.h \
-    src/secretstore.h
+    src/secretstore.h \
+    src/translation.h
 
 DISTFILES += qml/harbour-fernablage.qml \
     qml/cover/CoverPage.qml \
@@ -34,6 +35,12 @@ DISTFILES += qml/harbour-fernablage.qml \
     rpm/harbour-fernablage.spec \
     harbour-fernablage.desktop \
     systemd/harbour-fernablage-rclone.service \
-    systemd/harbour-fernablage-automount.service
+    systemd/harbour-fernablage-automount.service \
+    translations/*.ts
+
+# The texts in the code are German; -de stays untranslated, -en is the
+# translation for every other language (src/translation.h).
+TRANSLATIONS += translations/harbour-fernablage-de.ts \
+    translations/harbour-fernablage-en.ts
 
 SAILFISHAPP_ICONS = 86x86 108x108 128x128 172x172

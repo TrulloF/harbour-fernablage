@@ -9,7 +9,7 @@ Mounts network and cloud storage as ordinary folders on Sailfish OS (`harbour-fe
 - SFTP server keys are checked at every connection.
 - Cloud logins (OneDrive, Google Drive, Dropbox) open in the browser.
 
-The app downloads rclone itself (Settings, from downloads.rclone.org, checked against its SHA-256 sum) into `~/.local/share/io.github.trullof/harbour-fernablage/`. The user interface is German only. The app runs unsandboxed, because FUSE mounts and the user service need it.
+The app downloads rclone itself (Settings, from downloads.rclone.org, checked against its SHA-256 sum) into `~/.local/share/io.github.trullof/harbour-fernablage/`. The user interface is in German and English (English for every system language other than German). The app runs unsandboxed, because FUSE mounts and the user service need it.
 
 `tools/patch-file-browser.sh` (optional, as root) stops File Browser from counting the entries of every network subfolder, which makes slow servers freeze its folder list.
 

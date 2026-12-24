@@ -18,7 +18,7 @@ Page {
             width: parent.width
             spacing: Theme.paddingLarge
 
-            PageHeader { title: "„" + page.name + "“ trennen?" }
+            PageHeader { title: qsTr("„%1“ trennen?").arg(page.name) }
 
             Label {
                 x: Theme.horizontalPageMargin
@@ -26,13 +26,13 @@ Page {
                 wrapMode: Text.WordWrap
                 color: Theme.highlightColor
                 text: (page.pending < 0
-                       ? "rclone antwortet gerade nicht. Es ist unklar, ob noch Dateien hochgeladen werden. "
+                       ? qsTr("rclone antwortet gerade nicht. Es ist unklar, ob noch Dateien hochgeladen werden. ")
                        : "")
                       + (page.pending > 0
-                       ? page.pending + (page.pending === 1 ? " Datei ist" : " Dateien sind") + " noch nicht fertig hochgeladen. "
+                       ? (page.pending === 1 ? qsTr("1 Datei ist noch nicht fertig hochgeladen. ") : qsTr("%1 Dateien sind noch nicht fertig hochgeladen. ").arg(page.pending))
                        : "")
                       + (page.failed > 0
-                         ? page.failed + (page.failed === 1 ? " Upload ist" : " Uploads sind") + " fehlgeschlagen; rclone versucht es weiter. "
+                         ? (page.failed === 1 ? qsTr("1 Upload ist fehlgeschlagen; rclone versucht es weiter. ") : qsTr("%1 Uploads sind fehlgeschlagen; rclone versucht es weiter. ").arg(page.failed))
                          : "")
             }
 
@@ -42,16 +42,14 @@ Page {
                 wrapMode: Text.WordWrap
                 font.pixelSize: Theme.fontSizeSmall
                 color: Theme.secondaryHighlightColor
-                text: "Beim sofortigen Trennen gehen die Dateien nicht verloren: sie bleiben im Zwischenspeicher "
-                      + "der App und werden beim nächsten Einbinden dieser Verbindung hochgeladen. "
-                      + "Bis dahin fehlen sie auf dem Server."
+                text: qsTr("Beim sofortigen Trennen gehen die Dateien nicht verloren: sie bleiben im Zwischenspeicher der App und werden beim nächsten Einbinden dieser Verbindung hochgeladen. Bis dahin fehlen sie auf dem Server.")
             }
 
             Button {
                 visible: page.pending !== 0
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: Theme.buttonWidthLarge
-                text: "Nach dem Hochladen trennen"
+                text: qsTr("Nach dem Hochladen trennen")
                 onClicked: {
                     Rclone.unmountWhenDone(page.name)
                     pageStack.pop()
@@ -61,7 +59,7 @@ Page {
             Button {
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: Theme.buttonWidthLarge
-                text: "Sofort trennen"
+                text: qsTr("Sofort trennen")
                 onClicked: {
                     Rclone.unmount(page.name, true)
                     pageStack.pop()
@@ -71,7 +69,7 @@ Page {
             Button {
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: Theme.buttonWidthLarge
-                text: "Eingebunden lassen"
+                text: qsTr("Eingebunden lassen")
                 onClicked: pageStack.pop()
             }
         }

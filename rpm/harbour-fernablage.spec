@@ -1,6 +1,6 @@
 Name:       harbour-fernablage
 Summary:    Mount network and cloud storage with rclone
-Version:    0.1.21
+Version:    0.2.0
 Release:    1
 Group:      Qt/Qt
 License:    MIT
@@ -35,6 +35,7 @@ rclone.org by the app and checked against the published checksums.
 %build
 %qmake5 %{src_root}/harbour-fernablage.pro
 %make_build
+lrelease %{src_root}/harbour-fernablage.pro
 
 %install
 rm -rf %{buildroot}
@@ -43,6 +44,8 @@ install -m 755 harbour-fernablage %{buildroot}%{_bindir}/
 
 mkdir -p %{buildroot}%{_datadir}/%{name}
 cp -r %{src_root}/qml %{buildroot}%{_datadir}/%{name}/
+mkdir -p %{buildroot}%{_datadir}/%{name}/translations
+install -m 644 -p %{src_root}/translations/%{name}-*.qm %{buildroot}%{_datadir}/%{name}/translations/
 
 mkdir -p %{buildroot}%{_datadir}/applications
 install -m 644 -p %{src_root}/%{name}.desktop %{buildroot}%{_datadir}/applications/

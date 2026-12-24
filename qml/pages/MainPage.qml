@@ -48,16 +48,16 @@ Page {
 
         PullDownMenu {
             MenuItem {
-                text: "Einstellungen"
+                text: qsTr("Einstellungen")
                 onClicked: pageStack.push(Qt.resolvedUrl("SettingsPage.qml"))
             }
             MenuItem {
-                text: "Neue Verbindung"
+                text: qsTr("Neue Verbindung")
                 enabled: Rclone.daemonRunning && Rclone.configState === "encrypted"
                 onClicked: pageStack.push(Qt.resolvedUrl("EditRemoteDialog.qml"))
             }
             MenuItem {
-                text: "Aktualisieren"
+                text: qsTr("Aktualisieren")
                 visible: Rclone.daemonRunning
                 onClicked: Rclone.refresh()
             }
@@ -76,14 +76,12 @@ Page {
                 width: parent.width - 2*x
                 wrapMode: Text.WordWrap
                 color: Theme.highlightColor
-                text: "Fernablage bindet Netz- und Cloudspeicher (SFTP, SMB, WebDAV/Nextcloud, FTP, OneDrive, "
-                      + "Google Drive, Dropbox) als Ordner ein, die jede App benutzen kann – auch der Dateimanager. "
-                      + "Dafür braucht sie rclone (rclone.org, etwa 25 MB Download)."
+                text: qsTr("Fernablage bindet Netz- und Cloudspeicher (SFTP, SMB, WebDAV/Nextcloud, FTP, OneDrive, Google Drive, Dropbox) als Ordner ein, die jede App benutzen kann – auch der Dateimanager. Dafür braucht sie rclone (rclone.org, etwa 25 MB Download).")
             }
             Button {
                 visible: !Rclone.installed && !Installer.running
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: "rclone herunterladen"
+                text: qsTr("rclone herunterladen")
                 onClicked: Installer.install()
             }
             ProgressBar {
@@ -117,13 +115,13 @@ Page {
                 Label {
                     anchors.verticalCenter: parent.verticalCenter
                     color: Theme.highlightColor
-                    text: Rclone.starting ? "Starte rclone-Dienst …" : "rclone-Dienst läuft nicht"
+                    text: Rclone.starting ? qsTr("Starte rclone-Dienst …") : qsTr("rclone-Dienst läuft nicht")
                 }
             }
             Button {
                 visible: Rclone.installed && !Rclone.daemonRunning && !Rclone.starting
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: "Dienst starten"
+                text: qsTr("Dienst starten")
                 onClicked: Rclone.startDaemon()
             }
 
@@ -135,7 +133,7 @@ Page {
                 wrapMode: Text.WordWrap
                 font.pixelSize: Theme.fontSizeSmall
                 color: Theme.highlightColor
-                text: "Die Zugangsdaten werden verschlüsselt, sobald keine Verbindung mehr eingebunden ist."
+                text: qsTr("Die Zugangsdaten werden verschlüsselt, sobald keine Verbindung mehr eingebunden ist.")
             }
             Label {
                 visible: Rclone.configState === "locked"
@@ -144,15 +142,13 @@ Page {
                 wrapMode: Text.WordWrap
                 font.pixelSize: Theme.fontSizeSmall
                 color: Theme.errorColor
-                text: "Die gespeicherten Zugangsdaten lassen sich nicht entschlüsseln. Wenn das so bleibt "
-                      + "(z. B. nach Zurücksetzen von Sailfish Secrets), alle Verbindungen neu anlegen. "
-                      + "Die alte Datei wird dabei nicht gelöscht, nur beiseitegelegt."
+                text: qsTr("Die gespeicherten Zugangsdaten lassen sich nicht entschlüsseln. Wenn das so bleibt (z. B. nach Zurücksetzen von Sailfish Secrets), alle Verbindungen neu anlegen. Die alte Datei wird dabei nicht gelöscht, nur beiseitegelegt.")
             }
             Button {
                 visible: Rclone.configState === "locked"
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: "Neu anfangen"
-                onClicked: Remorse.popupAction(page, "Verbindungen werden zurückgesetzt",
+                text: qsTr("Neu anfangen")
+                onClicked: Remorse.popupAction(page, qsTr("Verbindungen werden zurückgesetzt"),
                                                function() { Rclone.resetCredentials() })
             }
 
@@ -170,7 +166,7 @@ Page {
                     wrapMode: Text.WordWrap
                     font.pixelSize: Theme.fontSizeSmall
                     color: Theme.errorColor
-                    text: Rclone.lastError + "  (antippen zum Schließen)"
+                    text: qsTr("%1  (antippen zum Schließen)").arg(Rclone.lastError)
                 }
             }
         }
@@ -183,27 +179,27 @@ Page {
             menu: Component {
                 ContextMenu {
                     MenuItem {
-                        text: item.r.mounted ? "Trennen" : "Einbinden"
+                        text: item.r.mounted ? qsTr("Trennen") : qsTr("Einbinden")
                         enabled: !item.r.busy
                         onClicked: item.r.mounted ? page.askUnmount(item.r.name) : Rclone.mount(item.r.name)
                     }
                     MenuItem {
                         visible: item.r.mounted
-                        text: "Ordner öffnen"
+                        text: qsTr("Ordner öffnen")
                         onClicked: Rclone.openFolder(item.r.name)
                     }
                     MenuItem {
                         visible: item.r.mounted
                         enabled: !item.r.busy && item.r.warmText === ""
-                        text: "Ordner neu einlesen"
+                        text: qsTr("Ordner neu einlesen")
                         onClicked: Rclone.rereadFolders(item.r.name)
                     }
                     MenuItem {
-                        text: "Bearbeiten"
+                        text: qsTr("Bearbeiten")
                         onClicked: pageStack.push(Qt.resolvedUrl("EditRemoteDialog.qml"), { remote: item.r })
                     }
                     MenuItem {
-                        text: "Löschen"
+                        text: qsTr("Löschen")
                         enabled: !item.r.mounted && item.r.cachePending === 0
                         onClicked: pageStack.push(Qt.resolvedUrl("DeleteDialog.qml"), { name: item.r.name })
                     }
@@ -246,7 +242,7 @@ Page {
                     wrapMode: Text.WordWrap
                     font.pixelSize: Theme.fontSizeExtraSmall
                     color: Theme.errorColor
-                    text: item.r.erroredFiles + " Uploads fehlgeschlagen – rclone versucht es weiter"
+                    text: qsTr("%1 Uploads fehlgeschlagen – rclone versucht es weiter").arg(item.r.erroredFiles)
                 }
                 Label {
                     visible: item.r.error !== ""
@@ -286,8 +282,8 @@ Page {
 
         ViewPlaceholder {
             enabled: list.count === 0 && Rclone.daemonRunning
-            text: "Keine Verbindungen"
-            hintText: "Von oben ziehen, um eine Verbindung anzulegen"
+            text: qsTr("Keine Verbindungen")
+            hintText: qsTr("Von oben ziehen, um eine Verbindung anzulegen")
         }
 
         VerticalScrollDecorator { }

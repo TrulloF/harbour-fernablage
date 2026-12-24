@@ -15,6 +15,7 @@
 #include <QFileInfo>
 #include <QProcess>
 #include "paths.h"
+#include "translation.h"
 
 // automount runs without a terminal and the journal is not readable for the
 // user: keep its messages in a small log file (overwritten on each run)
@@ -118,6 +119,7 @@ Q_DECL_EXPORT int main(int argc, char* argv[])
     QScopedPointer<QGuiApplication> app(SailfishApp::application(argc, argv));
     app->setOrganizationName(QStringLiteral("io.github.trullof"));
     app->setApplicationName(QStringLiteral("harbour-fernablage"));
+    installTranslation(app.data());
     s_installer = new RcloneInstaller(app.data());
     s_manager = new RcloneManager(s_installer, app.data());
     qmlRegisterSingletonType<RcloneInstaller>("harbour.fernablage", 1, 0, "Installer", installerProvider);

@@ -20,8 +20,8 @@ Dialog {
             spacing: Theme.paddingLarge
 
             DialogHeader {
-                title: "Nicht hochgeladene Dateien verwerfen?"
-                acceptText: "Verwerfen"
+                title: qsTr("Nicht hochgeladene Dateien verwerfen?")
+                acceptText: qsTr("Verwerfen")
             }
 
             Label {
@@ -29,8 +29,7 @@ Dialog {
                 width: parent.width - 2*x
                 wrapMode: Text.WordWrap
                 color: Theme.highlightColor
-                text: "Diese Fassungen gibt es nur auf dem Telefon. Sie werden endgültig gelöscht; "
-                      + "Dateien auf dem Server bleiben unberührt."
+                text: qsTr("Diese Fassungen gibt es nur auf dem Telefon. Sie werden endgültig gelöscht; Dateien auf dem Server bleiben unberührt.")
             }
 
             Label {

@@ -15,8 +15,8 @@ Dialog {
         spacing: Theme.paddingLarge
 
         DialogHeader {
-            title: "„" + dialog.name + "“ löschen?"
-            acceptText: "Löschen"
+            title: qsTr("„%1“ löschen?").arg(dialog.name)
+            acceptText: qsTr("Löschen")
         }
 
         Label {
@@ -24,8 +24,7 @@ Dialog {
             width: parent.width - 2*x
             wrapMode: Text.WordWrap
             color: Theme.highlightColor
-            text: "Die Verbindung und ihre Zugangsdaten werden aus Fernablage entfernt. "
-                  + "Die Dateien auf dem Server bleiben unberührt."
+            text: qsTr("Die Verbindung und ihre Zugangsdaten werden aus Fernablage entfernt. Die Dateien auf dem Server bleiben unberührt.")
         }
     }
 }
