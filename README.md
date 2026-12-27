@@ -15,7 +15,7 @@ The app downloads rclone itself (Settings, from downloads.rclone.org, checked ag
 
 ## Build
 
-Sailfish SDK, target `SailfishOS-5.1.0.11-aarch64`:
+Sailfish SDK, target `SailfishOS-5.2.0.23-aarch64`:
 
 ```
 sfdk build
