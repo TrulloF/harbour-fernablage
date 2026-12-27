@@ -11,7 +11,20 @@ Mounts network and cloud storage as ordinary folders on Sailfish OS (`harbour-fe
 
 The app downloads rclone itself (Settings, from downloads.rclone.org, checked against its SHA-256 sum) into `~/.local/share/io.github.trullof/harbour-fernablage/`. The user interface is in German and English (English for every system language other than German). The app runs unsandboxed, because FUSE mounts and the user service need it.
 
-`tools/patch-file-browser.sh` (optional, as root) stops File Browser from counting the entries of every network subfolder, which makes slow servers freeze its folder list.
+## File Browser freezes on network folders
+
+If [File Browser](https://openrepos.net/content/ichthyo/file-browser) (3.10.0) hangs on a mounted folder, or Sailfish offers "wait or close", the cause is in File Browser, not in Fernablage or rclone. File Browser does slow file work on its user interface thread, which is harmless on the phone's own storage but takes seconds per file on a network server:
+
+- It reads the start of every file in a list to find its type, even when previews are switched off and the type is never used. A comparison in `FileIcon.qml` (`source !== ""` on a url property) is always true. It does this for every folder it opens, including the parent folders it opens behind a deep path. In one folder with large backup files on a Fritz!Box this took over 30 seconds.
+- It counts the entries of every subfolder shown, one server request each.
+- It looks for a `.directory` file with view settings in each folder it opens, which waits until the server has listed the whole folder.
+
+Other apps that use the mounts are not affected. `tools/patch-file-browser.sh` (optional, run as root on the phone, `--undo` removes it) works around all three:
+
+- File types are looked up only when a preview is shown.
+- Below `~/Remote`, File Browser shows "–" instead of folder sizes, no previews, and only its global view settings.
+
+It keeps backups of the files it changes. An update of File Browser overwrites the patch, so run it again after one.
 
 ## Build
 
