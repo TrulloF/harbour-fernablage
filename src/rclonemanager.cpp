@@ -1378,8 +1378,10 @@ void RcloneManager::mount(const QString& name)
 
     QVariantMap vfs;
     vfs[QStringLiteral("CacheMode")] = cacheMode;
-    // upload right after a file is closed, not 5 s later
-    vfs[QStringLiteral("WriteBack")] = QStringLiteral("0s");
+    // Not 0 s: File Browser and the Files app copy with QFile::copy(), which
+    // writes "qt_temp.XXXXXX", closes it and only then renames it. An upload
+    // that has started by then stays on the server under that name.
+    vfs[QStringLiteral("WriteBack")] = QStringLiteral("5s");
     vfs[QStringLiteral("ReadOnly")] = readOnly;
     // how long folder lists come from memory (a sleeping USB drive behind a
     // router takes seconds to answer)
