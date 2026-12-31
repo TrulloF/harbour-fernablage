@@ -45,6 +45,16 @@ Page {
                 text: qsTr("Beim sofortigen Trennen gehen die Dateien nicht verloren: sie bleiben im Zwischenspeicher der App und werden beim nächsten Einbinden dieser Verbindung hochgeladen. Bis dahin fehlen sie auf dem Server.")
             }
 
+            Label {
+                visible: page.pending < 0
+                x: Theme.horizontalPageMargin
+                width: parent.width - 2*x
+                wrapMode: Text.WordWrap
+                font.pixelSize: Theme.fontSizeSmall
+                color: Theme.secondaryHighlightColor
+                text: qsTr("Apps, die auf diesen Ordner warten, werden dabei freigegeben und bekommen einen Fehler. Laufende Kopien brechen ab.")
+            }
+
             Button {
                 visible: page.pending !== 0
                 anchors.horizontalCenter: parent.horizontalCenter

@@ -659,6 +659,10 @@ Nach einer Neuinstallation des Servers ist das normal: dann den neuen Schlüssel
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Die alte Verbindung wird noch beendet. Bitte in einer Minute noch einmal einbinden.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Ordner wird noch benutzt</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1005,6 +1009,10 @@ Nach einer Neuinstallation des Servers ist das normal: dann den neuen Schlüssel
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Apps, die auf diesen Ordner warten, werden dabei freigegeben und bekommen einen Fehler. Laufende Kopien brechen ab.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>1 Datei ist noch nicht fertig hochgeladen. </source>
         <translation type="unfinished"></translation>
     </message>
@@ -1069,6 +1077,10 @@ Nach einer Neuinstallation des Servers ist das normal: dann den neuen Schlüssel
     </message>
     <message>
         <source>Nicht eingebunden</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Server antwortet nicht – Apps in diesem Ordner können hängen</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

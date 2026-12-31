@@ -153,6 +153,9 @@ private:
     void warmStep(const QString& name, const QString& fs, const QStringList& dirs, int i, int gen);
     void stopWarmUp(const QString& name);
     void doUnmount(const QString& name, const QString& mountPoint);
+    void releaseMount(const QString& name, const QString& mountPoint, const QString& conn);
+    void noteResponse(const QString& name, const QString& err);
+    void limitWaiting(const QString& name, QVariantMap& params) const;
     void continueConfig(const QString& name, const QVariantMap& resp, int round);
     void finishSave(const QString& name, const QString& error);
     void saveOptions(const QString& name, const QVariantMap& appOpts);
@@ -187,6 +190,8 @@ private:
     QHash<QString, QString> m_busy;         // name -> what is going on
     QHash<QString, QString> m_remoteError;  // name -> last error
     QSet<QString> m_unmountWhenDone;
+    QSet<QString> m_unresponsive;           // mounts whose rclone does not answer (server hangs)
+    QSet<QString> m_ending;                 // unmounted, but still in rclone's list
     QSet<QString> m_hostKeyChanged;         // SFTP servers that answered with another key
     QHash<QString, QVariantMap> m_pendingOpts; // app options of a connection being saved
     QSet<QString> m_triedDrives;            // OneDrive drive ids tried in the current setup

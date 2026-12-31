@@ -27,6 +27,7 @@ ApplicationWindow {
         if (r.busy) return r.busyText
         if (r.waitingUnmount) return qsTr("Trennt nach %1 Uploads …").arg(r.uploadsQueued + r.uploadsInProgress)
         if (r.mounted) {
+            if (r.unresponsive) return qsTr("Server antwortet nicht – Apps in diesem Ordner können hängen")
             var up = r.uploadsQueued + r.uploadsInProgress
             if (up > 0) return up === 1 ? qsTr("Lädt hoch: 1 Datei") : qsTr("Lädt hoch: %1 Dateien").arg(up)
             if (r.warmText) return qsTr("Eingebunden · %1").arg(r.warmText)

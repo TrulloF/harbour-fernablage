@@ -662,6 +662,10 @@ After the server has been reinstalled this is normal: then accept the new key on
         <translation>Folder is still used by: %1</translation>
     </message>
     <message>
+        <source>Die alte Verbindung wird noch beendet. Bitte in einer Minute noch einmal einbinden.</source>
+        <translation>The old connection is still being closed. Please mount again in a minute.</translation>
+    </message>
+    <message>
         <source>Ordner wird noch benutzt</source>
         <translation>Folder is still in use</translation>
     </message>
@@ -1009,6 +1013,10 @@ After the server has been reinstalled this is normal: then accept the new key on
         <translation>rclone is not responding right now. It is unclear whether files are still being uploaded. </translation>
     </message>
     <message>
+        <source>Apps, die auf diesen Ordner warten, werden dabei freigegeben und bekommen einen Fehler. Laufende Kopien brechen ab.</source>
+        <translation>Apps waiting for this folder are released and get an error. Copies in progress are cancelled.</translation>
+    </message>
+    <message>
         <source>1 Datei ist noch nicht fertig hochgeladen. </source>
         <translation>1 file has not finished uploading. </translation>
     </message>
@@ -1074,6 +1082,10 @@ After the server has been reinstalled this is normal: then accept the new key on
     <message>
         <source>Nicht eingebunden</source>
         <translation>Not mounted</translation>
+    </message>
+    <message>
+        <source>Server antwortet nicht – Apps in diesem Ordner können hängen</source>
+        <translation>Server is not answering – apps using this folder may freeze</translation>
     </message>
 </context>
 </TS>

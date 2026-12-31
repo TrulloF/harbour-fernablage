@@ -4,7 +4,15 @@
 #include "rcloneinstaller.h"
 
 #include <sys/stat.h>
+#include <dirent.h>
 #include <errno.h>
+#include <unistd.h>
+
+#include <chrono>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <thread>
 
 #include <QCryptographicHash>
 #include <QDBusConnection>
@@ -86,12 +94,79 @@ QString hostKeyFingerprint(const QString& name)
     return result;
 }
 
+// The path as the kernel lists it: the folder above may be a symbolic link.
+// Never looks at mp itself, which can block while the server does not answer.
+QString systemPath(const QString& mp)
+{
+    const QFileInfo fi(mp);
+    const QString parent = QFileInfo(fi.path()).canonicalFilePath();
+    return parent.isEmpty() ? mp : parent + QLatin1Char('/') + fi.fileName();
+}
+
+// Number of the kernel's FUSE connection behind an rclone mount, "" if it is
+// not mounted (/proc/self/mountinfo: id parent major:minor root mountpoint ...)
+QString fuseConnection(const QString& mp)
+{
+    QFile f(QStringLiteral("/proc/self/mountinfo"));
+    if (!f.open(QIODevice::ReadOnly))
+        return QString();
+    const QString path = systemPath(mp);
+    QString id;
+    for (const QByteArray& line : f.readAll().split('\n')) {
+        const QList<QByteArray> p = line.split(' ');
+        if (p.size() < 5 || !line.contains(" - fuse.rclone ") || !p.at(2).startsWith("0:"))
+            continue;
+        QString at = QString::fromUtf8(p.at(4));
+        at.replace(QStringLiteral("\\040"), QStringLiteral(" "));
+        if (at == path)
+            id = QString::fromLatin1(p.at(2).mid(2)); // the last one is on top
+    }
+    return id;
+}
+
+QString fuseControl(const QString& id, const char* file)
+{
+    return QStringLiteral("/sys/fs/fuse/connections/%1/%2").arg(id, QLatin1String(file));
+}
+
+// Ends a FUSE connection: every program waiting for an answer from the mount
+// gets an error at once. A lazy unmount alone leaves them waiting.
+bool abortFuse(const QString& id)
+{
+    if (id.isEmpty())
+        return false;
+    QFile f(fuseControl(id, "abort"));
+    return f.open(QIODevice::WriteOnly | QIODevice::Unbuffered) && f.write("1") == 1;
+}
+
 // A fuse mount whose rclone is gone answers every access with ENOTCONN
-// ("Transport endpoint is not connected"). A working mount is never dead.
+// ("Transport endpoint is not connected"). A working mount is never dead, and
+// neither is one that does not answer: looking at that one blocks for minutes,
+// so it happens in a thread that is left alone after 1.5 s.
 bool isDeadMount(const QString& mp)
 {
-    struct stat st;
-    return ::stat(QFile::encodeName(mp).constData(), &st) != 0 && errno == ENOTCONN;
+    QFile w(fuseControl(fuseConnection(mp), "waiting"));
+    if (w.open(QIODevice::ReadOnly) && w.readAll().trimmed().toInt() > 0)
+        return false; // others are waiting already
+    struct Probe {
+        std::mutex m;
+        std::condition_variable cv;
+        bool done = false;
+        bool dead = false;
+    };
+    auto probe = std::make_shared<Probe>();
+    const std::string path = QFile::encodeName(mp).toStdString();
+    std::thread([probe, path]() {
+        struct stat st;
+        const bool dead = ::stat(path.c_str(), &st) != 0 && errno == ENOTCONN;
+        std::lock_guard<std::mutex> lock(probe->m);
+        probe->dead = dead;
+        probe->done = true;
+        probe->cv.notify_one();
+    }).detach();
+    std::unique_lock<std::mutex> lock(probe->m);
+    probe->cv.wait_for(lock, std::chrono::milliseconds(1500), [probe]() { return probe->done; });
+    return probe->done && probe->dead;
 }
 
 // What the app removed or stopped, and why: kept so that a lost mount can be
@@ -107,8 +182,9 @@ void actionLog(const QString& msg)
 }
 
 // Programs of this user with a file, folder or library open below mp
-QStringList processesUsing(const QString& mp)
+QStringList processesUsing(const QString& mountPoint)
 {
+    const QString mp = systemPath(mountPoint);
     QStringList apps;
     const QString prefix = mp + QLatin1Char('/');
     auto inside = [&](const QString& t) { return t == mp || t.startsWith(prefix); };
@@ -119,15 +195,21 @@ QStringList processesUsing(const QString& mp)
         if (!ok)
             continue;
         const QString base = QStringLiteral("/proc/") + pid;
-        bool hit = inside(QFile::symLinkTarget(base + QStringLiteral("/cwd")));
-        if (!hit) {
-            const QStringList fds = QDir(base + QStringLiteral("/fd")).entryList(QDir::Files | QDir::System);
-            for (const QString& fd : fds) {
-                if (inside(QFile::symLinkTarget(base + QStringLiteral("/fd/") + fd))) {
+        // readlink only: a stat of an open file can block on the mount
+        auto target = [](const QByteArray& link) {
+            char buf[4096];
+            const ssize_t n = ::readlink(link.constData(), buf, sizeof buf);
+            return n > 0 ? QFile::decodeName(QByteArray(buf, int(n))) : QString();
+        };
+        bool hit = inside(target(base.toLatin1() + "/cwd"));
+        if (DIR* d = hit ? nullptr : ::opendir((base.toLatin1() + "/fd").constData())) {
+            while (const dirent* e = ::readdir(d)) {
+                if (e->d_name[0] != '.' && inside(target(base.toLatin1() + "/fd/" + e->d_name))) {
                     hit = true;
                     break;
                 }
             }
+            ::closedir(d);
         }
         if (!hit)
             continue;
@@ -158,6 +240,11 @@ QStringList rcloneMountsInSystem()
         result << mp;
     }
     return result;
+}
+
+bool mountedInSystem(const QString& mp)
+{
+    return rcloneMountsInSystem().contains(systemPath(mp));
 }
 
 } // namespace
@@ -774,12 +861,19 @@ void RcloneManager::refresh()
             }
             QHash<QString, QString> mps, fss;
             QSet<QString> live;
+            m_ending.clear();
             {
                 for (const QVariant& v : res.value(QStringLiteral("mountPoints")).toList()) {
                     const QVariantMap m = v.toMap();
                     const QString fs = m.value(QStringLiteral("Fs")).toString();
                     const QString mp = m.value(QStringLiteral("MountPoint")).toString();
                     const QString name = fs.section(QLatin1Char(':'), 0, 0);
+                    // rclone keeps a mount in its list until its last request
+                    // to the server is over, even if the folder is gone
+                    if (!mountedInSystem(mp)) {
+                        m_ending.insert(name);
+                        continue;
+                    }
                     mps.insert(name, mp);
                     fss.insert(name, fs);
                     live.insert(mp);
@@ -816,6 +910,7 @@ void RcloneManager::refresh()
                                   s = m_stats.value(name);
                                   s.insert(QStringLiteral("unknown"), true);
                               }
+                              noteResponse(name, err);
                               stats->insert(name, s);
                               if (--(*left) > 0)
                                   return;
@@ -893,7 +988,7 @@ QStringList RcloneManager::dirtyFileNames(const QString& name) const
 void RcloneManager::discardPending(const QString& name, const QStringList& files)
 {
     // while mounted, rclone itself holds these files
-    if (m_mountPoints.contains(name) || m_busy.contains(name) || rcloneMountsInSystem().contains(mountPointFor(name))) {
+    if (m_mountPoints.contains(name) || m_busy.contains(name) || mountedInSystem(mountPointFor(name))) {
         setError(QCoreApplication::translate("RcloneManager", "„%1“ ist eingebunden – erst trennen").arg(name));
         return;
     }
@@ -949,6 +1044,7 @@ void RcloneManager::rebuild()
         e[QStringLiteral("busy")] = m_busy.contains(name);
         e[QStringLiteral("busyText")] = m_busy.value(name);
         e[QStringLiteral("warmText")] = mounted ? m_warmup.value(name) : QString();
+        e[QStringLiteral("unresponsive")] = mounted && m_unresponsive.contains(name);
         e[QStringLiteral("error")] = m_remoteError.value(name);
         e[QStringLiteral("hostKey")] = type == QLatin1String("sftp") ? hostKeyFingerprint(name) : QString();
         e[QStringLiteral("hostKeyChanged")] = m_hostKeyChanged.contains(name);
@@ -1340,11 +1436,18 @@ void RcloneManager::mount(const QString& name)
 {
     if (!m_daemonRunning || m_busy.contains(name) || m_mountPoints.contains(name) || !m_config.contains(name))
         return;
+    if (m_ending.contains(name)) {
+        // mounting now would mix up the old and the new mount in rclone's list
+        m_remoteError.insert(name, QCoreApplication::translate("RcloneManager", "Die alte Verbindung wird noch beendet. Bitte in einer Minute noch einmal einbinden."));
+        rebuild();
+        refresh(); // reads the list again for the next try
+        return;
+    }
     const QString mp = mountPointFor(name);
 
     // a dead mount from a crashed rclone blocks the folder; a live one is
     // already ours (rcd's list was just not read yet): leave it alone
-    if (rcloneMountsInSystem().contains(mp)) {
+    if (mountedInSystem(mp)) {
         if (!isDeadMount(mp)) {
             refresh();
             return;
@@ -1415,12 +1518,14 @@ void RcloneManager::mount(const QString& name)
             qInfo("fernablage automount: %s mounted", qPrintable(name));
         // known right away, not only after the next refresh (the automount
         // step would otherwise count it as failed)
+        m_unresponsive.remove(name);
         m_mountPoints.insert(name, mp);
         m_mountFs.insert(name, fsFor(name));
         m_busy.remove(name);
         refresh();
         warmUp(name);
     };
+    limitWaiting(name, p);
     ensureHostKey(name, [this, p, mounted](const QString& err) {
         if (!err.isEmpty())
             mounted(QVariantMap(), err);
@@ -1452,8 +1557,9 @@ void RcloneManager::warmUp(const QString& name)
         opt[QStringLiteral("dirsOnly")] = true;
         opt[QStringLiteral("noModTime")] = true;
         opt[QStringLiteral("noMimeType")] = true;
-        m_rc.call(QStringLiteral("operations/list"),
-                  { { QStringLiteral("fs"), fs }, { QStringLiteral("remote"), QString() }, { QStringLiteral("opt"), opt } },
+        QVariantMap p { { QStringLiteral("fs"), fs }, { QStringLiteral("remote"), QString() }, { QStringLiteral("opt"), opt } };
+        limitWaiting(name, p);
+        m_rc.call(QStringLiteral("operations/list"), p,
                   [this, name, fs, gen](const QVariantMap& r, const QString& err) {
             if (m_warmGen.value(name) != gen)
                 return;
@@ -1527,7 +1633,17 @@ void RcloneManager::warmStep(const QString& name, const QString& fs, const QStri
     m_warmup.insert(name, QCoreApplication::translate("RcloneManager", "Lese Ordner %1/%2 …").arg(i + 1).arg(dirs.size()));
     rebuild();
     m_rc.call(QStringLiteral("vfs/refresh"), { { QStringLiteral("fs"), fs }, { QStringLiteral("dir"), dirs.at(i) } },
-              [this, name, fs, dirs, i, gen](const QVariantMap&, const QString&) {
+              [this, name, fs, dirs, i, gen](const QVariantMap& r, const QString& err) {
+        // Do not go on asking a server that has stopped answering: each
+        // folder would block the mount until the time limit
+        const QString result = err + r.value(QStringLiteral("result")).toMap().value(dirs.at(i)).toString();
+        if (result.contains(QStringLiteral("timeout"), Qt::CaseInsensitive)) {
+            if (m_warmGen.value(name) == gen) {
+                actionLog(QStringLiteral("reading folders of %1 stopped: %2").arg(name, result));
+                stopWarmUp(name);
+            }
+            return;
+        }
         warmStep(name, fs, dirs, i + 1, gen);
     }, 300000);
 }
@@ -1546,13 +1662,23 @@ void RcloneManager::unmount(const QString& name, bool force)
     const QString mp = m_mountPoints.value(name);
     if (force) {
         m_unmountWhenDone.remove(name);
-        doUnmount(name, mp);
+        if (m_unresponsive.contains(name))
+            releaseMount(name, mp, fuseConnection(mp));
+        else
+            doUnmount(name, mp);
         return;
     }
+    if (m_unresponsive.contains(name)) {
+        emit unmountBlocked(name, -1, 0); // known already, do not wait again
+        return;
+    }
+    setBusy(name, QCoreApplication::translate("RcloneManager", "Trenne …"));
     // ask rclone right now, the last poll may be old
     m_rc.call(QStringLiteral("vfs/stats"), { { QStringLiteral("fs"), m_mountFs.value(name) } },
               [this, name, mp](const QVariantMap& r, const QString& err) {
                   const QVariantMap s = r.value(QStringLiteral("diskCache")).toMap();
+                  noteResponse(name, err);
+                  setBusy(name, QString());
                   if (!err.isEmpty()) {
                       // unknown is not "nothing to upload": let the user decide
                       actionLog(QStringLiteral("vfs/stats of %1 failed: %2").arg(name, err));
@@ -1573,8 +1699,9 @@ void RcloneManager::doUnmount(const QString& name, const QString& mountPoint)
     m_remoteError.remove(name);
     setBusy(name, QCoreApplication::translate("RcloneManager", "Trenne …"));
     actionLog(QStringLiteral("unmount %1 (by the user)").arg(name));
+    const QString conn = fuseConnection(mountPoint);
     m_rc.call(QStringLiteral("mount/unmount"), { { QStringLiteral("mountPoint"), mountPoint } },
-              [this, name, mountPoint](const QVariantMap&, const QString& err) {
+              [this, name, mountPoint, conn](const QVariantMap&, const QString& err) {
                   if (!err.isEmpty() && err.contains(QStringLiteral("busy"), Qt::CaseInsensitive)) {
                       const QStringList apps = processesUsing(mountPoint);
                       if (!apps.isEmpty()) {
@@ -1588,17 +1715,29 @@ void RcloneManager::doUnmount(const QString& name, const QString& mountPoint)
                           actionLog(QStringLiteral("unmount %1: busy without a user process, lazy unmount").arg(name));
                           QProcess::execute(Paths::shimDir() + QStringLiteral("/fusermount3"),
                                             { QStringLiteral("-u"), QStringLiteral("-z"), mountPoint });
-                          if (rcloneMountsInSystem().contains(mountPoint)) {
+                          if (mountedInSystem(mountPoint)) {
                               m_remoteError.insert(name, QCoreApplication::translate("RcloneManager", "Ordner wird noch benutzt"));
                           } else {
                               QDir().rmdir(mountPoint);
                               // give rclone a moment to see the end of the mount
-                              m_busy.remove(name);
-                              QTimer::singleShot(1500, this, &RcloneManager::refresh);
+                              QTimer::singleShot(1500, this, [this, name, mountPoint, conn]() {
+                                  if (QFileInfo::exists(fuseControl(conn, "abort"))) {
+                                      // something still waits for an answer from it
+                                      releaseMount(name, mountPoint, conn);
+                                      return;
+                                  }
+                                  m_busy.remove(name);
+                                  refresh();
+                              });
                               return;
                           }
                       }
                   } else if (!err.isEmpty()) {
+                      // the folder is gone, only rclone has not noticed yet
+                      if (!mountedInSystem(mountPoint)) {
+                          releaseMount(name, mountPoint, conn);
+                          return;
+                      }
                       m_remoteError.insert(name, err);
                   } else {
                       QDir().rmdir(mountPoint);
@@ -1606,6 +1745,98 @@ void RcloneManager::doUnmount(const QString& name, const QString& mountPoint)
                   m_busy.remove(name);
                   refresh();
               }, 60000);
+}
+
+void RcloneManager::noteResponse(const QString& name, const QString& err)
+{
+    // a late answer about a mount that is gone says nothing about the next one
+    if (!m_mountPoints.contains(name) || err.isEmpty() == !m_unresponsive.contains(name))
+        return;
+    if (err.isEmpty())
+        m_unresponsive.remove(name);
+    else
+        m_unresponsive.insert(name);
+    actionLog(QStringLiteral("%1 %2").arg(name, err.isEmpty() ? QStringLiteral("answers again")
+                                                             : QStringLiteral("does not answer: ") + err));
+}
+
+// rclone waits up to 5 minutes for a server that has stopped answering, and
+// every program that looks into the folder waits with it (Fritz!Box FTP,
+// 2026-12-25 and 2026-12-31). One minute is plenty for a server at home, even
+// with a sleeping drive. WebDAV and the cloud services keep rclone's limits:
+// they may need minutes to put a large upload together.
+// Every call that opens the connection needs this: rclone keeps the opened
+// connection, with the limits of the first call.
+void RcloneManager::limitWaiting(const QString& name, QVariantMap& params) const
+{
+    static const QStringList types = { QStringLiteral("ftp"), QStringLiteral("sftp"), QStringLiteral("smb") };
+    if (!types.contains(m_config.value(name).toMap().value(QStringLiteral("type")).toString()))
+        return;
+    params[QStringLiteral("_config")] = QVariantMap { { QStringLiteral("Timeout"), QStringLiteral("60s") },
+                                                      { QStringLiteral("ConnectTimeout"), QStringLiteral("20s") },
+                                                      { QStringLiteral("LowLevelRetries"), 3 } };
+}
+
+// Takes a mount away that does not answer. Programs waiting for it get an
+// error; files not uploaded yet stay in the cache for the next mount.
+void RcloneManager::releaseMount(const QString& name, const QString& mountPoint, const QString& conn)
+{
+    stopWarmUp(name);
+    m_remoteError.remove(name);
+    setBusy(name, QCoreApplication::translate("RcloneManager", "Trenne …"));
+    // conn may be old: never end a connection that belongs to another mount
+    bool foreign = false;
+    for (const QString& mp : rcloneMountsInSystem())
+        foreign = foreign || (mp != systemPath(mountPoint) && fuseConnection(mp) == conn);
+    const bool ended = !foreign && abortFuse(conn);
+    actionLog(QStringLiteral("released %1: connection %2 %3").arg(name, conn.isEmpty() ? QStringLiteral("-") : conn,
+                                                                  ended ? QStringLiteral("ended") : QStringLiteral("was gone")));
+    if (mountedInSystem(mountPoint))
+        QProcess::execute(Paths::shimDir() + QStringLiteral("/fusermount3"),
+                          { QStringLiteral("-u"), QStringLiteral("-z"), mountPoint });
+    if (mountedInSystem(mountPoint)) {
+        m_remoteError.insert(name, QCoreApplication::translate("RcloneManager", "Ordner wird noch benutzt"));
+        m_busy.remove(name);
+        refresh();
+        return;
+    }
+    QDir().rmdir(mountPoint);
+    m_mountPoints.remove(name);
+    m_mountFs.remove(name);
+    m_stats.remove(name);
+    m_unresponsive.remove(name);
+    m_unmountWhenDone.remove(name);
+    rebuild();
+
+    // rclone itself may go on waiting for the server and still list the mount.
+    // A restart ends that, but only if it costs no other mount.
+    QTimer::singleShot(1500, this, [this, name]() {
+        m_rc.call(QStringLiteral("mount/listmounts"), QVariantMap(), [this, name](const QVariantMap& r, const QString& err) {
+            m_busy.remove(name);
+            const QVariantList listed = r.value(QStringLiteral("mountPoints")).toList();
+            bool others = !m_busy.isEmpty();
+            const QString base = systemPath(mountBase()) + QLatin1Char('/');
+            for (const QString& mp : rcloneMountsInSystem())
+                others = others || mp.startsWith(base) || mp.startsWith(mountBase() + QLatin1Char('/'));
+            if (others || (err.isEmpty() && listed.isEmpty())) {
+                refresh();
+                return;
+            }
+            actionLog(QStringLiteral("%1: rclone service restarted (still waiting for the server)").arg(who()));
+            setConfigState(QString()); // the new process needs the key again
+            setDaemonRunning(false);
+            setStarting(true);
+            m_ending.clear();
+            rebuild();
+            // Asked nicely, rclone would first wait for the server again.
+            // Nothing is mounted, and waiting uploads are on the disk.
+            runSystemctl({ QStringLiteral("--user"), QStringLiteral("kill"), QStringLiteral("--signal=SIGKILL"), Paths::unitName() },
+                         [this](int) {
+                             runSystemctl({ QStringLiteral("--user"), QStringLiteral("restart"), Paths::unitName() },
+                                          [this](int) { waitForDaemon(30, true); });
+                         });
+        }, 5000);
+    });
 }
 
 void RcloneManager::unmountWhenDone(const QString& name)
@@ -1845,6 +2076,7 @@ void RcloneManager::testRemote(const QString& name)
     p[QStringLiteral("fs")] = fsFor(name);
     p[QStringLiteral("remote")] = QString();
     p[QStringLiteral("opt")] = opt;
+    limitWaiting(name, p);
     auto tested = [this, name](const QVariantMap& r, const QString& err) {
         noteHostKey(name, err);
         rebuild();
@@ -1876,11 +2108,13 @@ void RcloneManager::queryAbout(const QString& name)
                   const double free = r.value(QStringLiteral("free"), -1).toDouble();
                   emit aboutResult(name, true, total, used, free, QString());
               };
-    ensureHostKey(name, [this, name, answer](const QString& err) {
+    QVariantMap p { { QStringLiteral("fs"), fsFor(name) } };
+    limitWaiting(name, p);
+    ensureHostKey(name, [this, p, answer](const QString& err) {
         if (!err.isEmpty())
             answer(QVariantMap(), err);
         else
-            m_rc.call(QStringLiteral("operations/about"), { { QStringLiteral("fs"), fsFor(name) } }, answer, 60000);
+            m_rc.call(QStringLiteral("operations/about"), p, answer, 60000);
     });
 }
 

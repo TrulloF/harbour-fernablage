@@ -26,6 +26,10 @@ Other apps that use the mounts are not affected. `tools/patch-file-browser.sh` (
 
 It keeps backups of the files it changes. An update of File Browser overwrites the patch, so run it again after one.
 
+## When a server stops answering
+
+rclone waits up to 5 minutes for a server that has stopped answering, and every app that looks into the folder freezes with it. For FTP, SFTP and SMB, Fernablage limits this to about one minute (WebDAV and cloud services keep rclone's limit, because they can need minutes to finish a large upload). Meanwhile the connection shows that the server is not answering, and "Unmount now" releases the waiting apps at once: they get an error, and files that are not uploaded yet stay in the cache until the next mount.
+
 ## Build
 
 Sailfish SDK, target `SailfishOS-5.2.0.23-aarch64`:
