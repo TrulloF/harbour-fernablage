@@ -164,7 +164,7 @@ Page {
             }
             Button {
                 visible: !!page.r && !page.r.mounted && page.r.cachePending > 0
-                enabled: !!page.r && !page.r.busy
+                enabled: !!page.r && !page.r.busy && !page.r.ending
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: qsTr("Verwerfen …")
                 onClicked: pageStack.push(Qt.resolvedUrl("DiscardDialog.qml"),

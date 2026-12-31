@@ -152,9 +152,13 @@ private:
     void warmUp(const QString& name);
     void warmStep(const QString& name, const QString& fs, const QStringList& dirs, int i, int gen);
     void stopWarmUp(const QString& name);
-    void doUnmount(const QString& name, const QString& mountPoint);
+    void doUnmount(const QString& name, const QString& mountPoint, bool force = false);
+    void whenStuck(const QString& conn, std::function<void(bool)> done, int checks = 30);
     void releaseMount(const QString& name, const QString& mountPoint, const QString& conn);
-    void noteResponse(const QString& name, const QString& err);
+    void noteResponse(const QString& name, const QVariantMap& reply, const QString& err);
+    static void patientLimits(QVariantMap& params);
+    void refuseEnding(const QString& name);
+    void discardFiles(const QString& name, const QStringList& files);
     void limitWaiting(const QString& name, QVariantMap& params) const;
     void continueConfig(const QString& name, const QVariantMap& resp, int round);
     void finishSave(const QString& name, const QString& error);
@@ -217,6 +221,7 @@ private:
     qint64 m_autoDeadline = 0;
     int m_autoStartFailures = 0;
     int m_remounts = 0;
+    QHash<QString, qint64> m_remountAt;     // name -> time of the last try
     bool appSupportStarting();
     QString who() const;
     QSet<QString> m_autoTried;

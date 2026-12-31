@@ -18,7 +18,7 @@ public:
     void setEndpoint(int port, const QString& user, const QString& pass);
     bool hasEndpoint() const { return m_port > 0; }
 
-    // error is empty on success
+    // error is empty on success; result has "timedOut" if timeoutMs was over
     void call(const QString& method, const QVariantMap& params, Callback cb, int timeoutMs = 120000);
 
 private:

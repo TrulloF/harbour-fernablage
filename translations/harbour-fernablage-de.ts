@@ -663,6 +663,14 @@ Nach einer Neuinstallation des Servers ist das normal: dann den neuen Schlüssel
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>„%1“: rclone beendet die alte Verbindung noch. Bitte in einer Minute noch einmal versuchen.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Verwerfe …</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Ordner wird noch benutzt</source>
         <translation type="unfinished"></translation>
     </message>

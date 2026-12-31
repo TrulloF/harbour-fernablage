@@ -666,6 +666,14 @@ After the server has been reinstalled this is normal: then accept the new key on
         <translation>The old connection is still being closed. Please mount again in a minute.</translation>
     </message>
     <message>
+        <source>„%1“: rclone beendet die alte Verbindung noch. Bitte in einer Minute noch einmal versuchen.</source>
+        <translation>“%1”: rclone is still closing the old connection. Please try again in a minute.</translation>
+    </message>
+    <message>
+        <source>Verwerfe …</source>
+        <translation>Discarding …</translation>
+    </message>
+    <message>
         <source>Ordner wird noch benutzt</source>
         <translation>Folder is still in use</translation>
     </message>

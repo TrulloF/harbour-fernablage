@@ -10,5 +10,7 @@ Environment=PATH=%h/.local/share/io.github.trullof/harbour-fernablage/bin:/usr/b
 ExecStart=%h/.local/share/io.github.trullof/harbour-fernablage/rclone rcd --config %h/.local/share/io.github.trullof/harbour-fernablage/rclone.conf --cache-dir %h/.local/share/io.github.trullof/harbour-fernablage/cache --log-level NOTICE
 # rclone unmounts everything on SIGTERM
 TimeoutStopSec=30
+# and then exits with 143, which is a normal stop and not a failure
+SuccessExitStatus=143
 # config, cache and logs only for the own user
 UMask=0077

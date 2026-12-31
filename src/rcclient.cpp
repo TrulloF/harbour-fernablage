@@ -45,9 +45,11 @@ void RcClient::call(const QString& method, const QVariantMap& params, Callback c
         reply->deleteLater();
         const QByteArray body = reply->readAll();
         const QJsonDocument doc = QJsonDocument::fromJson(body);
-        const QVariantMap map = doc.object().toVariantMap();
+        QVariantMap map = doc.object().toVariantMap();
         if (reply->error() != QNetworkReply::NoError) {
             QString err = map.value(QStringLiteral("error")).toString();
+            if (reply->error() == QNetworkReply::OperationCanceledError)
+                map.insert(QStringLiteral("timedOut"), true); // the text is translated
             if (err.isEmpty())
                 err = reply->error() == QNetworkReply::OperationCanceledError
                     ? QCoreApplication::translate("RcClient", "Zeitüberschreitung bei %1").arg(method)

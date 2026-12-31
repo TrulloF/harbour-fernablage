@@ -46,7 +46,6 @@ Page {
             }
 
             Label {
-                visible: page.pending < 0
                 x: Theme.horizontalPageMargin
                 width: parent.width - 2*x
                 wrapMode: Text.WordWrap
