@@ -11,6 +11,10 @@ Mounts network and cloud storage as ordinary folders on Sailfish OS (`harbour-fe
 
 The app downloads rclone itself (Settings, from downloads.rclone.org, checked against its SHA-256 sum) into `~/.local/share/io.github.trullof/harbour-fernablage/`. The user interface is in German and English (English for every system language other than German). The app runs unsandboxed, because FUSE mounts and the user service need it.
 
+## Videos in Gallery and Flimmer
+
+Sandboxed apps only see the usual folders (Videos, Downloads, ...), not `~/Remote`. For Gallery and [Flimmer](https://github.com/TrulloF/harbour-flimmer) the package installs a sandbox rule in `/etc/sailjail/permissions/` that allows it. It applies from the next start of the player. Other sandboxed apps still cannot open files there.
+
 ## File Browser freezes on network folders
 
 If [File Browser](https://openrepos.net/content/ichthyo/file-browser) (3.10.0) hangs on a mounted folder, or Sailfish offers "wait or close", the cause is in File Browser, not in Fernablage or rclone. File Browser does slow file work on its user interface thread, which is harmless on the phone's own storage but takes seconds per file on a network server:

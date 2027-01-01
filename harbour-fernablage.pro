@@ -36,6 +36,7 @@ DISTFILES += qml/harbour-fernablage.qml \
     harbour-fernablage.desktop \
     systemd/harbour-fernablage-rclone.service \
     systemd/harbour-fernablage-automount.service \
+    sailjail/player.profile \
     translations/*.ts
 
 # The texts in the code are German; -de stays untranslated, -en is the

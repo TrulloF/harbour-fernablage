@@ -1,6 +1,6 @@
 Name:       harbour-fernablage
 Summary:    Mount network and cloud storage with rclone
-Version:    0.2.6
+Version:    0.2.7
 Release:    1
 Group:      Qt/Qt
 License:    MIT
@@ -59,6 +59,13 @@ install -m 644 -p %{src_root}/systemd/harbour-fernablage-rclone.service %{buildr
 # mount at login, enabled per user by the app
 install -m 644 -p %{src_root}/systemd/harbour-fernablage-automount.service %{buildroot}%{_prefix}/lib/systemd/user/
 
+# sandboxed video players only see the usual home folders: let them open ~/Remote
+mkdir -p %{buildroot}%{_sysconfdir}/sailjail/permissions
+for player in jolla-gallery harbour-flimmer; do
+    install -m 644 -p %{src_root}/sailjail/player.profile \
+        %{buildroot}%{_sysconfdir}/sailjail/permissions/${player}.profile
+done
+
 for size in 86x86 108x108 128x128 172x172; do
     mkdir -p %{buildroot}%{_datadir}/icons/hicolor/${size}/apps
     install -m 644 -p %{src_root}/icons/${size}/%{name}.png \
@@ -72,4 +79,6 @@ done
 %{_datadir}/applications/%{name}.desktop
 %{_prefix}/lib/systemd/user/harbour-fernablage-rclone.service
 %{_prefix}/lib/systemd/user/harbour-fernablage-automount.service
+%config %{_sysconfdir}/sailjail/permissions/jolla-gallery.profile
+%config %{_sysconfdir}/sailjail/permissions/harbour-flimmer.profile
 %{_datadir}/icons/hicolor/*/apps/%{name}.png
