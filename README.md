@@ -15,6 +15,10 @@ The app downloads rclone itself (Settings, from downloads.rclone.org, checked ag
 
 Sandboxed apps only see the usual folders (Videos, Downloads, ...), not `~/Remote`. For Gallery and [Flimmer](https://github.com/TrulloF/harbour-flimmer) the package installs a sandbox rule in `/etc/sailjail/permissions/` that allows it. It applies from the next start of the player. Other sandboxed apps still cannot open files there.
 
+## Folder in use
+
+A folder cannot be unmounted while a program uses it. Fernablage then shows a page that names the programs and offers "End and unmount": it asks them to quit, forces them after 3 seconds, and unmounts after the usual check for unfinished uploads. Only the programs on that page are ended, never system services such as the home screen.
+
 ## File Browser freezes on network folders
 
 If [File Browser](https://openrepos.net/content/ichthyo/file-browser) (3.10.0) hangs on a mounted folder, or Sailfish offers "wait or close", the cause is in File Browser, not in Fernablage or rclone. File Browser does slow file work on its user interface thread, which is harmless on the phone's own storage but takes seconds per file on a network server:

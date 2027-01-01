@@ -6,6 +6,7 @@
 #include <sys/stat.h>
 #include <dirent.h>
 #include <errno.h>
+#include <signal.h>
 #include <unistd.h>
 
 #include <chrono>
@@ -196,19 +197,65 @@ void actionLog(const QString& msg)
         f.write((QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss ")) + msg + QLatin1Char('\n')).toUtf8());
 }
 
+// A running program. The start time tells it from a later one that got the
+// same process id.
+struct Program {
+    int pid = 0;
+    QString start;
+    QString name;
+};
+
+// Start time from /proc/PID/stat, "" if the process has ended. The name in
+// the second field can hold spaces and brackets, so count after the last ')'.
+QString processStart(int pid)
+{
+    QFile f(QStringLiteral("/proc/%1/stat").arg(pid));
+    if (!f.open(QIODevice::ReadOnly))
+        return QString();
+    const QByteArray s = f.readAll();
+    const QList<QByteArray> p = s.mid(s.lastIndexOf(')') + 2).split(' ');
+    if (p.size() < 20 || p.at(0) == "Z" || p.at(0) == "X")
+        return QString();
+    return QString::fromLatin1(p.at(19));
+}
+
+bool stillRuns(const Program& p) { return !p.start.isEmpty() && processStart(p.pid) == p.start; }
+
+// Ending one of these would take the home screen, the sound or the mounts
+// along, so the app never offers it.
+bool mayEnd(const Program& p)
+{
+    static const QStringList keep = {
+        QStringLiteral("systemd"), QStringLiteral("dbus-daemon"), QStringLiteral("dbus-broker"),
+        QStringLiteral("lipstick"), QStringLiteral("pulseaudio"), QStringLiteral("rclone"),
+    };
+    return p.pid > 1 && p.pid != QCoreApplication::applicationPid() && !p.start.isEmpty() && !keep.contains(p.name);
+}
+
+QStringList programNames(const QList<Program>& programs)
+{
+    QStringList names;
+    for (const Program& p : programs)
+        if (!names.contains(p.name))
+            names << p.name;
+    return names;
+}
+
 // Programs of this user with a file, folder or library open below mp
-QStringList processesUsing(const QString& mountPoint)
+QList<Program> programsUsing(const QString& mountPoint)
 {
     const QString mp = systemPath(mountPoint);
-    QStringList apps;
+    QList<Program> programs;
     const QString prefix = mp + QLatin1Char('/');
     auto inside = [&](const QString& t) { return t == mp || t.startsWith(prefix); };
     const QStringList pids = QDir(QStringLiteral("/proc")).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
     for (const QString& pid : pids) {
         bool ok = false;
-        pid.toInt(&ok);
+        Program program;
+        program.pid = pid.toInt(&ok);
         if (!ok)
             continue;
+        program.start = processStart(program.pid);
         const QString base = QStringLiteral("/proc/") + pid;
         // readlink only: a stat of an open file can block on the mount
         auto target = [](const QByteArray& link) {
@@ -230,12 +277,14 @@ QStringList processesUsing(const QString& mountPoint)
             continue;
         QFile cl(base + QStringLiteral("/cmdline"));
         if (cl.open(QIODevice::ReadOnly)) {
-            const QString exe = QFileInfo(QString::fromLocal8Bit(cl.readAll().split('\0').value(0))).fileName();
-            if (!exe.isEmpty() && !apps.contains(exe))
-                apps << exe;
+            program.name = QFileInfo(QString::fromLocal8Bit(cl.readAll().split('\0').value(0))).fileName();
+            if (program.name.startsWith(QLatin1Char('-')))
+                program.name.remove(0, 1); // a login shell
+            if (!program.name.isEmpty())
+                programs << program;
         }
     }
-    return apps;
+    return programs;
 }
 
 // fuse.rclone mount points from /proc/mounts (spaces come escaped as \040)
@@ -1746,7 +1795,7 @@ void RcloneManager::unmount(const QString& name, bool force)
         if (m_unresponsive.contains(name))
             releaseMount(name, mp, fuseConnection(mp));
         else
-            doUnmount(name, mp, true);
+            doUnmount(name, mp, true, true);
         return;
     }
     if (m_unresponsive.contains(name)) {
@@ -1770,7 +1819,7 @@ void RcloneManager::unmount(const QString& name, bool force)
                       emit unmountBlocked(name, countPending(s), countFailed(s));
                       return;
                   }
-                  doUnmount(name, mp);
+                  doUnmount(name, mp, false, true);
               }, 10000);
 }
 
@@ -1789,7 +1838,8 @@ void RcloneManager::whenStuck(const QString& conn, std::function<void(bool)> don
 // force: the user wants it now, so programs that hang in the folder are
 // released (they get an error). Without it a running copy may finish, even one
 // we cannot see (root): the connection then ends by itself.
-void RcloneManager::doUnmount(const QString& name, const QString& mountPoint, bool force)
+// ask: the user is waiting for it, so offer to end the programs in the way.
+void RcloneManager::doUnmount(const QString& name, const QString& mountPoint, bool force, bool ask)
 {
     stopWarmUp(name);
     m_remoteError.remove(name);
@@ -1801,7 +1851,7 @@ void RcloneManager::doUnmount(const QString& name, const QString& mountPoint, bo
     // uploaded (rclone 1.76.1, 2026-12-31). The system call changes nothing if
     // the folder is in use; otherwise rclone notices the end and cleans up.
     QProcess* p = new QProcess(this);
-    auto ended = [this, p, name, mountPoint, conn, force](int) {
+    auto ended = [this, p, name, mountPoint, conn, force, ask](int) {
         p->deleteLater();
         auto done = [this, name](const QString& err) {
             if (!err.isEmpty())
@@ -1815,18 +1865,31 @@ void RcloneManager::doUnmount(const QString& name, const QString& mountPoint, bo
             QTimer::singleShot(1000, this, [done]() { done(QString()); });
             return;
         }
-        const QStringList apps = processesUsing(mountPoint);
-        if (!apps.isEmpty()) {
-            const QString text = QCoreApplication::translate("RcloneManager", "Ordner wird noch benutzt von: %1").arg(apps.join(QStringLiteral(", ")));
-            if (!force) {
+        const QList<Program> programs = programsUsing(mountPoint);
+        if (!programs.isEmpty()) {
+            const QString text = QCoreApplication::translate("RcloneManager", "Ordner wird noch benutzt von: %1").arg(programNames(programs).join(QStringLiteral(", ")));
+            auto inUse = [this, name, programs, force, ask, done, text]() {
                 done(text);
+                if (!ask)
+                    return;
+                QVariantList list;
+                bool all = true;
+                for (const Program& p : programs) {
+                    all = all && mayEnd(p);
+                    list << QVariantMap{ { QStringLiteral("pid"), p.pid }, { QStringLiteral("start"), p.start },
+                                         { QStringLiteral("name"), p.name } };
+                }
+                emit unmountInUse(name, list, programNames(programs).join(QStringLiteral(", ")), all, force);
+            };
+            if (!force) {
+                inUse();
                 return;
             }
-            whenStuck(conn, [this, name, mountPoint, conn, done, text](bool stuck) {
+            whenStuck(conn, [this, name, mountPoint, conn, inUse](bool stuck) {
                 if (stuck)
                     releaseMount(name, mountPoint, conn);
                 else
-                    done(text);
+                    inUse();
             });
             return;
         }
@@ -1975,6 +2038,49 @@ void RcloneManager::releaseMount(const QString& name, const QString& mountPoint,
             });
         }, 5000);
     });
+}
+
+// Ends the programs the user was shown and unmounts then. Only these: one
+// that came later is not touched, the next attempt shows it. They are asked
+// first and forced after 3 s.
+void RcloneManager::endProgramsAndUnmount(const QString& name, const QVariantList& shown, bool force)
+{
+    if (!m_mountPoints.contains(name) || m_busy.contains(name))
+        return;
+    QList<Program> targets;
+    for (const Program& p : programsUsing(m_mountPoints.value(name))) {
+        for (const QVariant& v : shown) {
+            const QVariantMap m = v.toMap();
+            if (m.value(QStringLiteral("pid")).toInt() == p.pid && m.value(QStringLiteral("start")).toString() == p.start && mayEnd(p))
+                targets << p;
+        }
+    }
+    setBusy(name, QCoreApplication::translate("RcloneManager", "Beende Programme …"));
+    // step 0 asks, then checks every 100 ms; 30 forces; 50 gives up
+    QSharedPointer<std::function<void(int)>> step(new std::function<void(int)>);
+    QWeakPointer<std::function<void(int)>> weak = step;
+    *step = [this, name, force, targets, weak](int n) {
+        bool running = false;
+        for (const Program& p : targets) {
+            if (!stillRuns(p))
+                continue;
+            running = true;
+            if (n == 0 || n == 30) {
+                ::kill(p.pid, n == 0 ? SIGTERM : SIGKILL);
+                actionLog(QStringLiteral("unmount %1: %2 %3 (%4) for the user")
+                              .arg(name, n == 0 ? QStringLiteral("ended") : QStringLiteral("forced")).arg(p.name).arg(p.pid));
+            }
+        }
+        if (running && n < 50) {
+            QSharedPointer<std::function<void(int)>> next = weak.toStrongRef();
+            QTimer::singleShot(100, this, [next, n]() { (*next)(n + 1); });
+            return;
+        }
+        // the usual way again, with its check for uploads
+        setBusy(name, QString());
+        unmount(name, force);
+    };
+    (*step)(0);
 }
 
 void RcloneManager::unmountWhenDone(const QString& name)

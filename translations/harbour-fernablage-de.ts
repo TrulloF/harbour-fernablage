@@ -334,6 +334,33 @@ Benutzt %1 (MIT-Lizenz).</source>
     </message>
 </context>
 <context>
+    <name>InUsePage</name>
+    <message>
+        <source>„%1“ trennen?</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Der Ordner wird noch benutzt von: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Beim Beenden gehen Eingaben verloren, die dort noch nicht gespeichert sind, und laufende Kopien brechen ab. Was nach 3 Sekunden noch läuft, wird zwangsweise beendet.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Darunter ist ein Systemdienst, den Fernablage nicht beendet. Bitte später noch einmal versuchen.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Beenden und trennen</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Eingebunden lassen</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
     <name>MainPage</name>
     <message>
         <source>Einstellungen</source>
@@ -724,6 +751,10 @@ Nach einer Neuinstallation des Servers ist das normal: dann den neuen Schlüssel
     </message>
     <message>
         <source>Anmeldung fehlgeschlagen</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Beende Programme …</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

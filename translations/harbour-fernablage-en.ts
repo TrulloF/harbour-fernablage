@@ -335,6 +335,33 @@ Uses %1 (MIT license).</translation>
     </message>
 </context>
 <context>
+    <name>InUsePage</name>
+    <message>
+        <source>„%1“ trennen?</source>
+        <translation>Unmount “%1”?</translation>
+    </message>
+    <message>
+        <source>Der Ordner wird noch benutzt von: %1</source>
+        <translation>The folder is still in use by: %1</translation>
+    </message>
+    <message>
+        <source>Beim Beenden gehen Eingaben verloren, die dort noch nicht gespeichert sind, und laufende Kopien brechen ab. Was nach 3 Sekunden noch läuft, wird zwangsweise beendet.</source>
+        <translation>Ending them loses anything not saved there yet, and copies in progress are broken off. Whatever is still running after 3 seconds is forced to end.</translation>
+    </message>
+    <message>
+        <source>Darunter ist ein Systemdienst, den Fernablage nicht beendet. Bitte später noch einmal versuchen.</source>
+        <translation>One of them is a system service, which Fernablage does not end. Please try again later.</translation>
+    </message>
+    <message>
+        <source>Beenden und trennen</source>
+        <translation>End and unmount</translation>
+    </message>
+    <message>
+        <source>Eingebunden lassen</source>
+        <translation>Keep mounted</translation>
+    </message>
+</context>
+<context>
     <name>MainPage</name>
     <message>
         <source>Einstellungen</source>
@@ -728,6 +755,10 @@ After the server has been reinstalled this is normal: then accept the new key on
     <message>
         <source>Anmeldung fehlgeschlagen</source>
         <translation>Sign-in failed</translation>
+    </message>
+    <message>
+        <source>Beende Programme …</source>
+        <translation>Ending programs …</translation>
     </message>
 </context>
 <context>

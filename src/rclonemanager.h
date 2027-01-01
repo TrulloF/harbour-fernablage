@@ -74,6 +74,8 @@ public:
     // unmount as soon as the uploads of this remote are done
     Q_INVOKABLE void unmountWhenDone(const QString& name);
     Q_INVOKABLE void cancelUnmountWhenDone(const QString& name);
+    // ends the programs from unmountInUse() and unmounts
+    Q_INVOKABLE void endProgramsAndUnmount(const QString& name, const QVariantList& programs, bool force);
     // opens the mounted folder in File Browser
     Q_INVOKABLE void openFolder(const QString& name);
     // forgets the remembered folder lists of a mount and reads them again
@@ -118,6 +120,9 @@ signals:
 
     // pending -1: rclone did not answer, unknown
     void unmountBlocked(const QString& name, int pending, int failed);
+    // The folder is in use. programs: pid, start, name; canEnd is false if one
+    // of them is a system service. force: as in unmount()
+    void unmountInUse(const QString& name, const QVariantList& programs, const QString& names, bool canEnd, bool force);
     void testFinished(const QString& name, bool ok, const QString& message);
     void aboutResult(const QString& name, bool ok, double total, double used, double free, const QString& message);
     void remoteSaved(const QString& name);
@@ -152,7 +157,7 @@ private:
     void warmUp(const QString& name);
     void warmStep(const QString& name, const QString& fs, const QStringList& dirs, int i, int gen);
     void stopWarmUp(const QString& name);
-    void doUnmount(const QString& name, const QString& mountPoint, bool force = false);
+    void doUnmount(const QString& name, const QString& mountPoint, bool force = false, bool ask = false);
     void whenStuck(const QString& conn, std::function<void(bool)> done, int checks = 30);
     void releaseMount(const QString& name, const QString& mountPoint, const QString& conn);
     void noteResponse(const QString& name, const QVariantMap& reply, const QString& err);

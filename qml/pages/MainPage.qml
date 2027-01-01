@@ -39,6 +39,11 @@ Page {
         onRemotesChanged: page.syncModel()
         onUnmountBlocked: pageStack.push(Qt.resolvedUrl("UnmountPage.qml"),
                                          { name: name, pending: pending, failed: failed })
+        onUnmountInUse: {
+            pageStack.completeAnimation() // the page before may still be closing
+            pageStack.push(Qt.resolvedUrl("InUsePage.qml"),
+                           { name: name, programs: programs, names: names, canEnd: canEnd, force: force })
+        }
     }
 
     SilicaListView {
